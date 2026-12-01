@@ -67,7 +67,10 @@ const TARGET_TABS = [
   { tabName: 'Big Spring Sale',               keywords: ['big spring sale'] },
   { tabName: 'Prime Day',                     keywords: ['prime day'] },
   { tabName: 'Prime Big Deal Days',           keywords: ['prime big deal days', 'big deal days'] },
-  { tabName: 'Black Friday and Cyber Monday', keywords: ['black friday', 'cyber monday'] },
+  // FIXED 2026-12-01 — the Ad Orders workbook's Black Friday tab (with 2024 + 2025 data, and the
+  // one the dashboards read) is "Black Friday & Cyber Monday"; this used to write 2026 into a
+  // separate "Black Friday and Cyber Monday" tab, so the dashboards showed 0 ads for 2026.
+  { tabName: 'Black Friday & Cyber Monday',   keywords: ['black friday', 'cyber monday'] },
 ];
 
 // Both report types share the same shape apart from reportTypeId/adProduct
