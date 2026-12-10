@@ -22754,7 +22754,14 @@ async function loadAuditResultsFromSheet() {
   // grid, more room). A general chunking loop, not a hardcoded split —
   // holds for any product count without further changes.
   function buildBrandMomentumPages(monthYear) {
-    const cards = Array.from(document.querySelectorAll('#bm-momentum-cards-grid .momentum-pcard'));
+    // ADDED 2026-12-10 per Jaclyn — the tab's "Show sections" checkboxes
+    // (Performance by Product / Keyword Rankings / What We're Tracking)
+    // decide what goes into the PDF too: an unchecked section is left out.
+    const bmSectionOn = id => { const cb = document.getElementById(id); return !cb || cb.checked; };
+    const incProducts = bmSectionOn('bm-cb-products');
+    const incKeywords = bmSectionOn('bm-cb-keywords');
+    const incNext     = bmSectionOn('bm-cb-next');
+    const cards = incProducts ? Array.from(document.querySelectorAll('#bm-momentum-cards-grid .momentum-pcard')) : [];
     const FIRST_PAGE_MAX = 4, OTHER_PAGE_MAX = 5;
     const productChunks = [];
     {
@@ -22786,7 +22793,7 @@ async function loadAuditResultsFromSheet() {
     // Keyword table — same top-10 data already rendered into the live
     // #bm-keyword-tbody by initBrandMomentum, read directly rather than
     // re-querying the sheets a second time.
-    const kwRows = pdfxTableRows('bm-keyword-tbody');
+    const kwRows = incKeywords ? pdfxTableRows('bm-keyword-tbody') : [];
     const kwHtml = kwRows.length
       ? '<div class="pdfx-card" style="margin-bottom:0;">' +
           '<div class="pdfx-card-title">Targeted Keyword Indexing Progress <span style="font-weight:400;color:var(--muted);">(Top 10)</span></div>' +
@@ -22797,14 +22804,18 @@ async function loadAuditResultsFromSheet() {
     // "What We're Tracking Next" — same .momentum-tracking-* markup the
     // live dashboard uses, read directly via outerHTML rather than
     // rebuilt inline, so PDF and live dashboard can never drift apart.
-    const nextEl = pdfxById('bm-cb-next-section');
+    const nextEl = incNext ? pdfxById('bm-cb-next-section') : null;
     const nextHtml = nextEl ? nextEl.outerHTML : '';
 
-    const lastPage = (kwHtml || nextHtml) ? (
+    // With Performance by Product unchecked there are no product pages, so
+    // the top-3 KPI row moves onto this page (keeps the tab's headline numbers).
+    const kpiHtml = productPages ? '' : '<div class="pdfx-kpis n3" style="margin-top:6px;margin-bottom:14px;">' + top3Kpis.map(pdfxKpiCardHtml).join('') + '</div>';
+    const lastPage = (kwHtml || nextHtml || !productPages) ? (
       '<div class="pdfx-page">' +
         '<div class="pdfx-inner">' +
           pdfxHeaderBand(monthYear, 'Sales') +
           '<div class="pdfx-chlabel">Brand Momentum <span style="font-weight:600;color:var(--muted);letter-spacing:.06em;">· AMAZON</span></div>' +
+          kpiHtml +
           kwHtml +
           (nextHtml ? '<div style="margin-top:' + (kwHtml ? '22px' : '0') + ';">' + nextHtml + '</div>' : '') +
         '</div>' +
@@ -22922,15 +22933,28 @@ async function loadAuditResultsFromSheet() {
     // BOTH candidate slots are already empty of their own text, e.g. a
     // single accomplishment standing alone with images and nothing else
     // filled in — "below" there would leave an entire column empty).
+    // FIXED 2026-12-10 per Jaclyn — the images used to take the BELOW slot
+    // even when that card had its own text, so card 3's blurb vanished from
+    // the PDF while still showing on the dashboard. Now images only take a
+    // slot with no text of its own; if every slot has text, the images get
+    // a new slot added after the cards, so no accomplishment is dropped.
     const targetsFor = { 1: { below: 3, beside: 2 }, 2: { below: 4, beside: 1 } };
+    const taken = {};
+    const extraSlots = [];
     [1, 2].forEach(function (sourceN) {
       const images = imagesFor(sourceN);
       if (!images.length) return;
       const below = targetsFor[sourceN].below, beside = targetsFor[sourceN].beside;
-      const targetN = (!hasOwnText(below) && !hasOwnText(beside)) ? beside : below;
-      slots[targetN] = '<div class="pdfx-opp-image-slot">' + images.map(function (u) { return '<img src="' + u + '" class="pdfx-opp-img-full">'; }).join('') + '</div>';
+      const isFree = function (n) { return !hasOwnText(n) && !taken[n]; };
+      const targetN = (isFree(below) && isFree(beside)) ? beside
+                    : isFree(below) ? below
+                    : isFree(beside) ? beside
+                    : null;
+      const imgHtml = '<div class="pdfx-opp-image-slot">' + images.map(function (u) { return '<img src="' + u + '" class="pdfx-opp-img-full">'; }).join('') + '</div>';
+      if (targetN) { slots[targetN] = imgHtml; taken[targetN] = true; }
+      else extraSlots.push(imgHtml);
     });
-    const cards = [1, 2, 3, 4].map(function (n) { return slots[n]; }).join('');
+    const cards = [1, 2, 3, 4].map(function (n) { return slots[n]; }).join('') + extraSlots.join('');
     if (!cards.trim()) return '';
     // CHANGED 2026-10-07 per Jaclyn — borderless, unpadded block and a
     // 36px column gap, matching Vivian Valenty's Opportunities page. The
