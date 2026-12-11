@@ -66,9 +66,14 @@
  * 2026-12-11), so the newest row is never blank; the next month's run replaces
  * it with that month's own value once the month is complete.
  *
+ * 30-DAY RETENTION (ADDED 2026-12-11): the same SUBSCRIBER_RETENTION answer also
+ * carries subscriberRetentionFor30Days — saved in its own column, same rules as
+ * the 90-day value. Newer brands (e.g. skinside SEOUL) only have 30-day data, so
+ * a brand with only one of the two still gets that one saved.
+ *
  * Sheet: amazon-subscriptions
  * Columns: year, month, active_subscriptions, retention_90_day,
- *          brand, last_updated
+ *          brand, last_updated, retention_30_day
  */
 
 const { spRequest }                         = require('../_spauth');
@@ -81,6 +86,7 @@ const { accountForBrand }                   = require('../_account');
 const HEADERS = [
   'year', 'month', 'active_subscriptions',
   'retention_90_day', 'brand', 'last_updated',
+  'retention_30_day', // ADDED 2026-12-11 — new column G, at the end so existing columns don't move
 ];
 
 const MONTHS_OF_HISTORY   = 13; // matches the dashboard's 13-month trailing chart
@@ -183,7 +189,7 @@ module.exports = async (req, res) => {
       (existingRaw || []).forEach(r => {
         const y = parseInt(r.year, 10), m = parseInt(r.month, 10);
         if (!y || !m) return;
-        mergedByKey[`${y}-${m}`] = [r.year, r.month, r.active_subscriptions, r.retention_90_day, r.brand, r.last_updated];
+        mergedByKey[`${y}-${m}`] = [r.year, r.month, r.active_subscriptions, r.retention_90_day, r.brand, r.last_updated, r.retention_30_day ?? ''];
       });
       // Merge newRows in WITHOUT letting a null retention wipe an existing
       // historical value. activeSeries covers all MONTHS_OF_HISTORY months
@@ -200,7 +206,8 @@ module.exports = async (req, res) => {
         const existing = mergedByKey[key];
         const incomingRetention = row[3]; // null unless this IS the target month
         const preservedRetention = incomingRetention != null ? incomingRetention : (existing ? existing[3] : null);
-        mergedByKey[key] = [row[0], row[1], row[2], preservedRetention, row[4], row[5]];
+        const preserved30 = row[6] != null ? row[6] : (existing ? existing[6] : null); // same guard for 30-day
+        mergedByKey[key] = [row[0], row[1], row[2], preservedRetention, row[4], row[5], preserved30];
       });
 
       const mergedRows = Object.values(mergedByKey).sort((a, b) => {
@@ -262,11 +269,17 @@ async function fetchSubscriptionRows(brand, brandAsins, now) {
   // as active_subscriptions, and the one resulting value is written only
   // to the current (last full) month's row — every other month keeps
   // whatever it already had.
-  let retentionByMonth = {};
+  let retentionByMonth = {}, retention30ByMonth = {};
   if (brand.amazonBrandName) {
     await sleep(RATE_LIMIT_DELAY_MS);
     try {
-      const value = await fetchSubscriberRetention(brand.amazonBrandName, startDate, endDate, account);
+      const both = await fetchSubscriberRetention(brand.amazonBrandName, startDate, endDate, account);
+      const value = both.d90, value30 = both.d30;
+      if (value30 != null) { // 30-day saved on the same rows as 90-day
+        const cur = currentRowKey(), n = new Date();
+        retention30ByMonth[`${cur.year}-${cur.month}`] = value30;
+        retention30ByMonth[`${n.getUTCFullYear()}-${n.getUTCMonth() + 1}`] = value30;
+      }
       if (value == null) {
         console.warn(`[sync-subscriptions] ${brand.id} — SUBSCRIBER_RETENTION call succeeded but returned no value (writing null retention this run)`);
       } else {
@@ -292,6 +305,7 @@ async function fetchSubscriptionRows(brand, brandAsins, now) {
     retentionByMonth[`${year}-${month}`] ?? null,
     brand.id,
     now,
+    retention30ByMonth[`${year}-${month}`] ?? null,
   ]);
 }
 
@@ -344,13 +358,13 @@ async function fetchSubscriberRetention(amazonBrandName, startDate, endDate, acc
   // interval, e.g. { subscriberRetentionFor90Days: 71.05, timeInterval: {...} }
   // — NOT a per-month series like activeSubscriptions.
   const period = resp?.metrics?.[0];
-  const value  = period?.subscriberRetentionFor90Days;
+  const d90 = period?.subscriberRetentionFor90Days ?? null;
+  const d30 = period?.subscriberRetentionFor30Days ?? null; // ADDED 2026-12-11
 
-  if (value == null) {
+  if (d90 == null && d30 == null) {
     console.warn(`[sync-subscriptions] SUBSCRIBER_RETENTION raw response (no value found):`, JSON.stringify(resp));
-    return null;
   }
-  return value;
+  return { d90, d30 };
 }
 
 // The last full calendar month — where the single retention value gets
