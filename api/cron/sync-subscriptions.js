@@ -62,6 +62,10 @@
  * outside that window are preserved, not wiped, on every write. Only the
  * months this run actually fetched fresh data for get overwritten.
  *
+ * Retention is also copied onto the current (in-progress) month's row (ADDED
+ * 2026-12-11), so the newest row is never blank; the next month's run replaces
+ * it with that month's own value once the month is complete.
+ *
  * Sheet: amazon-subscriptions
  * Columns: year, month, active_subscriptions, retention_90_day,
  *          brand, last_updated
@@ -268,6 +272,11 @@ async function fetchSubscriptionRows(brand, brandAsins, now) {
       } else {
         const current = currentRowKey();
         retentionByMonth[`${current.year}-${current.month}`] = value;
+        // ADDED 2026-12-11 — also put it on the in-progress month's row, so the
+        // newest row (the one dashboards show) is never blank from the 1st of
+        // the month. Next month's run overwrites it with that month's final value.
+        const now = new Date();
+        retentionByMonth[`${now.getUTCFullYear()}-${now.getUTCMonth() + 1}`] = value;
       }
     } catch (err) {
       console.warn(`[sync-subscriptions] ${brand.id} — retention fetch failed, writing null retention this run:`, err.message);
