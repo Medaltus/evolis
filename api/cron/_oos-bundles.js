@@ -27,6 +27,13 @@
  *   3. otherwise the bundle can't be worked out (e.g. ALA-DS-RIT, D4-2338-19KQ)
  *      and is LEFT OUT of the OOS log entirely — never logged from its own 0.
  *
+ * COMPONENT STOCK is matched by ASIN (from the master list): every Products
+ * Cache row for that ASIN that day is added up — so SVA0001 finds
+ * SVA0001-stickerless, and a product split across a stickered and a
+ * stickerless SKU counts both, the way Amazon's virtual bundles draw on the
+ * component ASIN. If the master list has no ASIN for a component, its SKU is
+ * matched instead (also trying -stickerless / -label versions of it).
+ *
  * A bundle is also left alone for a day if any of its components is missing
  * from that day's Products Cache snapshot (same rule as a missing SKU: no
  * guessing, any open period is carried forward unchanged).
@@ -44,14 +51,17 @@ async function loadBundles() {
   const head = (rows[0] || []).map(h => String(h).trim().toLowerCase());
   const col = (n, f) => { const i = head.indexOf(n.toLowerCase()); return i >= 0 ? i : f; };
   const iSku = col('SKU', 1), iType = col('SKU Type', 9), iParts = col('Bundle SKUs', 11);
-  const iStatus = col('Status', 7), iName = col('Product Short Name', 2);
+  const iStatus = col('Status', 7), iName = col('Product Short Name', 2), iAsin = col('ASIN', 0);
 
   const bundles = new Map();
   const warnings = [];
   const deletedSkus = new Set(); // Status DELETED, or Product Short Name starting "DISCONTINUED"
+  const asinBySku = new Map();   // SKU_UPPER -> ASIN (first one listed)
   for (const r of rows.slice(1)) {
     const sku = String(r[iSku] || '').trim();
     if (!sku) continue;
+    const asin = String(r[iAsin] || '').trim().toUpperCase();
+    if (/^B0[A-Z0-9]{8}$/.test(asin) && !asinBySku.has(sku.toUpperCase())) asinBySku.set(sku.toUpperCase(), asin);
     if (String(r[iStatus] || '').trim().toUpperCase() === 'DELETED' || /^DISCONTINUED\b/i.test(String(r[iName] || '').trim())) deletedSkus.add(sku);
     const isBundle = /bundle/i.test(String(r[iType] || '')) || isBundleSku(sku);
     if (!isBundle) continue;
@@ -73,6 +83,7 @@ async function loadBundles() {
     }
     bundles.set(key, { components, source });
   }
+  bundles.asinBySku = asinBySku; // used by componentsFor
   return { bundles, warnings, deletedSkus };
 }
 
@@ -90,10 +101,11 @@ function componentsFor(sku, bundles, snapshotSkus) {
   const entry = bundles.get(key) || (isCa ? bundles.get(base) : null);
   const comps = (entry && entry.components) || componentsFromName(isCa ? base : key);
   if (!comps) return null;
+  const asinBySku = bundles.asinBySku || new Map();
   return comps.map(c => {
     const ca = `${c.sku}-CA`;
     const pick = isCa && snapshotSkus.has(ca.toUpperCase()) ? ca : c.sku;
-    return { sku: pick, qty: c.qty };
+    return { sku: pick, qty: c.qty, asin: asinBySku.get(c.sku.toUpperCase()) || asinBySku.get(pick.toUpperCase()) || '' };
   });
 }
 
@@ -102,14 +114,30 @@ function componentsFor(sku, bundles, snapshotSkus) {
 function bundleStock(components, snapshot) {
   let fba = Infinity, fbm = Infinity;
   for (const c of components) {
-    const row = snapshot.get(c.sku.toUpperCase());
-    if (!row) return null;
-    const f = Math.max(0, parseInt(row.fulfillable_quantity, 10) || 0);
-    const s = Math.max(0, parseInt(row.seller_fulfilled_quantity, 10) || 0);
+    const rows = componentRows(c, snapshot);
+    if (!rows.length) return null;
+    let f = 0, s = 0;
+    for (const row of rows) {
+      f += Math.max(0, parseInt(row.fulfillable_quantity, 10) || 0);
+      s += Math.max(0, parseInt(row.seller_fulfilled_quantity, 10) || 0);
+    }
     fba = Math.min(fba, Math.floor(f / c.qty));
     fbm = Math.min(fbm, Math.floor(s / c.qty));
   }
   return { fba, fbm };
+}
+
+// The day's Products Cache rows for one component: by ASIN, else by SKU
+// (exact, then -stickerless / -label versions).
+function componentRows(c, snapshot) {
+  if (c.asin) {
+    const byAsin = [];
+    snapshot.forEach(row => { if (String(row.asin || '').trim().toUpperCase() === c.asin) byAsin.push(row); });
+    if (byAsin.length) return byAsin;
+  }
+  const k = c.sku.toUpperCase();
+  for (const v of [k, `${k}-STICKERLESS`, `${k}-LABEL`]) if (snapshot.has(v)) return [snapshot.get(v)];
+  return [];
 }
 
 // ── Parsing ────────────────────────────────────────────────────────────────
