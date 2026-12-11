@@ -79,6 +79,20 @@
  *                            that the live cron has already started
  *                            writing to.
  *
+ *   &bundlesOnly=true   -- ADDED 2026-12-11: rebuild ONLY the bundle / VMP
+ *                            rows, from their components' stock (see
+ *                            api/cron/_oos-bundles.js). Every non-bundle row
+ *                            already in the tab is kept exactly as it is;
+ *                            every existing bundle row is replaced (bundles
+ *                            whose components can't be worked out end up with
+ *                            no rows at all). Doesn't need &force.
+ *
+ * BUNDLES & VMPs (UPDATED 2026-12-11 per Jaclyn): never judged by their own
+ * inventory (Amazon always reports a virtual bundle's own stock as 0) — on
+ * every replayed day their stock is the lowest among their components, same
+ * as sync-oos-history.js. A bundle is skipped on a day any component is
+ * missing from that day's snapshot.
+ *
  * Recommended: run once with &dryRun=true first (per brand or all), eyeball
  * truncated_start / totalRows in the response, THEN run for real.
  */
@@ -87,6 +101,7 @@ const { ensureTab, readRows, replaceRows } = require('../config/_sheets_client')
 const brands                               = require('../config/brands');
 const sheets                                = require('../config/sheets');
 const { sendCronFailureAlert }             = require('../_alerts');
+const { loadBundles, isBundleSku, componentsFor, bundleStock } = require('./_oos-bundles'); // ADDED 2026-12-11
 
 const HEADERS = ['brand', 'sku', 'asin', 'type', 'start_date', 'end_date', 'status', 'last_updated'];
 const TYPES = ['fba', 'all_inventory'];
@@ -134,6 +149,15 @@ module.exports = async (req, res) => {
   const onlyBrand = req.query.brand || null;
   const dryRun = req.query.dryRun === 'true';
   const force = req.query.force === 'true';
+  const bundlesOnly = req.query.bundlesOnly === 'true'; // ADDED 2026-12-11
+
+  let bundles, bundleWarnings;
+  try {
+    ({ bundles, warnings: bundleWarnings } = await loadBundles());
+  } catch (err) {
+    return res.status(500).json({ error: `master SKU list (bundles) failed: ${err.message}` });
+  }
+  const isBundle = sku => bundles.has(String(sku).toUpperCase()) || isBundleSku(sku);
   const activeBrands = brands.filter(b => b.active && (!onlyBrand || b.id === onlyBrand));
 
   const now = toEstIso(new Date());
@@ -144,7 +168,7 @@ module.exports = async (req, res) => {
       // Refuse to clobber a brand that's already been backfilled (or
       // that the live cron has already started writing to) unless
       // explicitly forced.
-      if (!force) {
+      if (!force && !bundlesOnly) {
         const already = await readRows(sheets.oosHistory, brand.tabName).catch(() => []);
         if (already && already.length > 0) {
           results.push({ brand: brand.id, status: 'skipped', reason: `SHEET_OOS_HISTORY already has ${already.length} row(s) for this brand -- pass &force=true to overwrite` });
@@ -174,6 +198,7 @@ module.exports = async (req, res) => {
         const sku = (r.sku || '').trim();
         if (!date || !sku) return;
         if (deletedSkus.has(sku)) { excludedDeletedRows++; return; }
+        if (bundlesOnly && !isBundle(sku)) return; // only bundles are rebuilt in this mode
         if (!DATE_RE.test(date)) { badDateRows++; return; }
         if (!rowsByDate.has(date)) rowsByDate.set(date, new Map());
         rowsByDate.get(date).set(sku, r);
@@ -190,13 +215,38 @@ module.exports = async (req, res) => {
       const openInstanceByKey = new Map();
       const closedRows = [];
       let started = 0, continued = 0, closed = 0;
+      const bundleSkusSeen = new Set(), bundleSkusSkippedEveryDay = new Set();
+
+      // Full snapshot per date (incl. component SKUs) for bundle stock —
+      // in bundlesOnly mode rowsByDate only holds the bundles themselves.
+      const fullByDate = new Map();
+      productRows.forEach(r => {
+        const date = (r.date || '').trim(), sku = (r.sku || '').trim();
+        if (!date || !sku || !DATE_RE.test(date)) return;
+        if (!fullByDate.has(date)) fullByDate.set(date, new Map());
+        fullByDate.get(date).set(sku.toUpperCase(), r);
+      });
+      const bundleDaysOk = new Map(); // sku -> days it could be worked out
 
       sortedDates.forEach((date) => {
         const todayRowsBySku = rowsByDate.get(date);
+        const snapshot = fullByDate.get(date) || new Map();
+        const snapshotSkus = new Set(snapshot.keys());
 
         todayRowsBySku.forEach((row, sku) => {
-          const fulfillable = parseInt(row.fulfillable_quantity, 10) || 0;
-          const sellerFulfilled = parseInt(row.seller_fulfilled_quantity, 10) || 0;
+          let fulfillable = parseInt(row.fulfillable_quantity, 10) || 0;
+          let sellerFulfilled = parseInt(row.seller_fulfilled_quantity, 10) || 0;
+
+          // Bundles / VMPs: stock from components, never their own row
+          if (isBundle(sku)) {
+            bundleSkusSeen.add(sku);
+            const comps = componentsFor(sku, bundles, snapshotSkus);
+            const stock = comps ? bundleStock(comps, snapshot) : null;
+            if (!stock) return; // skipped this day — open period (if any) carried forward
+            bundleDaysOk.set(sku, (bundleDaysOk.get(sku) || 0) + 1);
+            fulfillable = stock.fba;
+            sellerFulfilled = stock.fbm;
+          }
           const isOutFba = fulfillable <= 0;
           const isOutAll = fulfillable <= 0 && sellerFulfilled <= 0;
           const outByType = { fba: isOutFba, all_inventory: isOutAll };
@@ -243,7 +293,21 @@ module.exports = async (req, res) => {
         return [brand.id, sku, openRow.asin || '', type, openRow.start_date, '', 'open', now];
       });
 
-      const outRows = [...closedRows, ...finalOpenRows];
+      bundleSkusSeen.forEach(sku => { if (!bundleDaysOk.get(sku)) bundleSkusSkippedEveryDay.add(sku); });
+
+      let outRows = [...closedRows, ...finalOpenRows];
+      let keptNonBundleRows = 0, replacedBundleRows = 0;
+      if (bundlesOnly) {
+        // Keep every non-bundle row exactly as it is; replace all bundle rows.
+        const existing = await readRows(sheets.oosHistory, brand.tabName).catch(() => []);
+        const kept = [];
+        (existing || []).forEach(r => {
+          if (isBundle((r.sku || '').trim())) { replacedBundleRows++; return; }
+          kept.push(HEADERS.map(h => r[h] ?? ''));
+        });
+        keptNonBundleRows = kept.length;
+        outRows = [...kept, ...outRows];
+      }
       const truncatedStart = sortedDates[0];
       const windowEnd = sortedDates[sortedDates.length - 1];
 
@@ -263,6 +327,9 @@ module.exports = async (req, res) => {
         totalRows: outRows.length,
         badDateRows,
         excludedDeletedRows,
+        ...(bundlesOnly ? { bundlesOnly: true, keptNonBundleRows, replacedBundleRows, newBundleRows: closedRows.length + finalOpenRows.length } : {}),
+        bundlesRebuilt: bundleSkusSeen.size - bundleSkusSkippedEveryDay.size,
+        bundlesLeftOut: Array.from(bundleSkusSkippedEveryDay),
       });
     } catch (err) {
       console.error(`[sync-oos-history-backfill] ${brand.id} failed:`, err.message);
@@ -279,7 +346,7 @@ module.exports = async (req, res) => {
     );
   }
 
-  res.status(200).json({ dryRun, results });
+  res.status(200).json({ dryRun, bundlesOnly, bundleWarnings, results });
 };
 
 // Same helper already proven throughout this project.

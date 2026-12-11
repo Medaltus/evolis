@@ -56,6 +56,17 @@
  * instances, plus any open instance untouched this run) is read once
  * and written back alongside whatever's new/closed this run.
  *
+ * BUNDLES & VMPs (UPDATED 2026-12-11 per Jaclyn): never judged by their own
+ * inventory — Amazon always reports a virtual bundle's own stock as 0. Their
+ * stock is the lowest stock among their component SKUs (each divided by how
+ * many one bundle uses), using the same fba / all_inventory rules. Components
+ * come from the master SKU list's "Bundle SKUs" column, or from the SKU name
+ * when that's blank — see api/cron/_oos-bundles.js. A bundle whose components
+ * can't be worked out is left out of the log entirely (any open period it
+ * already has is carried forward unchanged), and so is a bundle on a day one of
+ * its components is missing from the snapshot. To rewrite bundle history that
+ * was logged the old way, run sync-oos-history-backfill.js with &bundlesOnly=true.
+ *
  * Sheet: SHEET_OOS_HISTORY (must be added to config/sheets.js and set as
  * an env var before deploying). One tab per brand, auto-created on first
  * run, matching this repo's usual convention.
@@ -71,6 +82,7 @@ const { ensureTab, readRows, replaceRows } = require('../config/_sheets_client')
 const brands                               = require('../config/brands');
 const sheets                               = require('../config/sheets');
 const { sendCronFailureAlert }             = require('../_alerts');
+const { loadBundles, isBundleSku, componentsFor, bundleStock } = require('./_oos-bundles'); // ADDED 2026-12-11
 
 const HEADERS = ['brand', 'sku', 'asin', 'type', 'start_date', 'end_date', 'status', 'last_updated'];
 const TYPES = ['fba', 'all_inventory'];
@@ -92,6 +104,17 @@ module.exports = async (req, res) => {
   const now = toEstIso(new Date());
 
   const results = [];
+
+  // Bundles & VMPs — read once for every brand (ADDED 2026-12-11)
+  let bundles;
+  try {
+    ({ bundles } = await loadBundles());
+  } catch (err) {
+    // Without the bundle list we can't tell bundles apart reliably, so stop
+    // rather than log bundles from their own (always 0) stock.
+    await sendCronFailureAlert('sync-oos-history', `Couldn't read the master SKU list's bundles: ${err.message}`, {});
+    return res.status(500).json({ error: `master SKU list (bundles) failed: ${err.message}` });
+  }
 
   for (const brand of activeBrands) {
     try {
@@ -128,11 +151,29 @@ module.exports = async (req, res) => {
       });
 
       let started = 0, continued = 0, closed = 0;
+      let bundlesFromComponents = 0;
+      const bundlesSkipped = [];
       const finalOpenRows = [];
+      const snapshot = new Map(Array.from(todayRowsBySku, ([k, v]) => [k.toUpperCase(), v]));
+      const snapshotSkus = new Set(snapshot.keys());
 
       todayRowsBySku.forEach((row, sku) => {
-        const fulfillable = parseInt(row.fulfillable_quantity, 10) || 0;
-        const sellerFulfilled = parseInt(row.seller_fulfilled_quantity, 10) || 0;
+        let fulfillable = parseInt(row.fulfillable_quantity, 10) || 0;
+        let sellerFulfilled = parseInt(row.seller_fulfilled_quantity, 10) || 0;
+
+        // Bundles / VMPs: stock comes from their components, never their own row
+        if (bundles.has(sku.toUpperCase()) || isBundleSku(sku)) {
+          const comps = componentsFor(sku, bundles, snapshotSkus);
+          const stock = comps ? bundleStock(comps, snapshot) : null;
+          if (!stock) {
+            bundlesSkipped.push(sku);
+            return; // left alone today — any open period is carried forward below, unchanged
+          }
+          fulfillable = stock.fba;
+          sellerFulfilled = stock.fbm;
+          bundlesFromComponents++;
+        }
+
         const isOutFba = fulfillable <= 0;
         const isOutAll = fulfillable <= 0 && sellerFulfilled <= 0;
         const outByType = { fba: isOutFba, all_inventory: isOutAll };
@@ -180,8 +221,8 @@ module.exports = async (req, res) => {
 
       await replaceRows(sheets.oosHistory, brand.tabName, HEADERS, outRows, token);
 
-      console.log(`[sync-oos-history] ${brand.id} -- started=${started} continued=${continued} closed=${closed}`);
-      results.push({ brand: brand.id, status: 'ok', started, continued, closed, totalRows: outRows.length });
+      console.log(`[sync-oos-history] ${brand.id} -- started=${started} continued=${continued} closed=${closed} bundlesFromComponents=${bundlesFromComponents} bundlesSkipped=${bundlesSkipped.length}`);
+      results.push({ brand: brand.id, status: 'ok', started, continued, closed, totalRows: outRows.length, bundlesFromComponents, bundlesSkipped });
     } catch (err) {
       console.error(`[sync-oos-history] ${brand.id} failed:`, err.message);
       results.push({ brand: brand.id, status: 'error', error: err.message });
