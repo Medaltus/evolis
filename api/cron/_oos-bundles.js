@@ -38,18 +38,21 @@
 const MASTER_GID = '164358627';
 
 // ── Load the master list's bundles ─────────────────────────────────────────
-// Returns { bundles: Map(SKU_UPPER -> { components: [{sku, qty}] | null, source }), warnings: [] }
+// Returns { bundles: Map(SKU_UPPER -> { components: [{sku, qty}] | null, source }), warnings: [], deletedSkus: Set }
 async function loadBundles() {
   const rows = await csv(process.env.SHEET_MASTER_SKU_LIST, MASTER_GID);
   const head = (rows[0] || []).map(h => String(h).trim().toLowerCase());
   const col = (n, f) => { const i = head.indexOf(n.toLowerCase()); return i >= 0 ? i : f; };
   const iSku = col('SKU', 1), iType = col('SKU Type', 9), iParts = col('Bundle SKUs', 11);
+  const iStatus = col('Status', 7), iName = col('Product Short Name', 2);
 
   const bundles = new Map();
   const warnings = [];
+  const deletedSkus = new Set(); // Status DELETED, or Product Short Name starting "DISCONTINUED"
   for (const r of rows.slice(1)) {
     const sku = String(r[iSku] || '').trim();
     if (!sku) continue;
+    if (String(r[iStatus] || '').trim().toUpperCase() === 'DELETED' || /^DISCONTINUED\b/i.test(String(r[iName] || '').trim())) deletedSkus.add(sku);
     const isBundle = /bundle/i.test(String(r[iType] || '')) || isBundleSku(sku);
     if (!isBundle) continue;
     const key = sku.toUpperCase();
@@ -70,7 +73,7 @@ async function loadBundles() {
     }
     bundles.set(key, { components, source });
   }
-  return { bundles, warnings };
+  return { bundles, warnings, deletedSkus };
 }
 
 // Is this SKU a bundle/VMP by its name alone?

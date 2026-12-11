@@ -114,50 +114,22 @@ module.exports = async (req, res) => {
   if (!sheets.oosHistory) {
     return res.status(500).json({ error: 'sheets.oosHistory is not configured in config/sheets.js -- add SHEET_OOS_HISTORY' });
   }
-  if (!sheets.masterSkuList) {
-    return res.status(500).json({ error: 'sheets.masterSkuList is not configured in config/sheets.js -- add SHEET_MASTER_SKU_LIST (needed to exclude deleted/discontinued SKUs)' });
-  }
 
-  // SHEET_MASTER_SKU_LIST is ONE shared tab across all brands (same gid
-  // for every brand row in the sheet-ID map), not a per-brand tab like
-  // SHEET_PRODUCTS/SHEET_OOS_HISTORY -- so this is read once, not per
-  // brand. NOTE: readRows(sheets.masterSkuList) with no tabName argument
-  // is an assumption based on that single-tab structure -- if
-  // _sheets_client.js actually requires a tabName, this throws, which
-  // is why it's wrapped below instead of left to crash the function.
-  let deletedSkus;
+  // Deleted / discontinued SKUs and bundles both come from the master SKU list
+  // (Product Short Name tab). FIXED 2026-12-11: this used to call
+  // readRows(sheets.masterSkuList) with no tab name, which always failed.
+  let deletedSkus, bundles, bundleWarnings;
   try {
-    const masterRows = await readRows(sheets.masterSkuList);
-    deletedSkus = new Set();
-    (masterRows || []).forEach(r => {
-      const sku = (r.sku || '').trim();
-      if (!sku) return;
-      const status = (r.status || '').trim().toUpperCase();
-      const shortName = (r.product_short_name || '').trim();
-      if (status === 'DELETED' || /^DISCONTINUED\b/i.test(shortName)) {
-        deletedSkus.add(sku);
-      }
-    });
+    ({ bundles, warnings: bundleWarnings, deletedSkus } = await loadBundles());
   } catch (err) {
-    return res.status(500).json({
-      error: 'Failed to read SHEET_MASTER_SKU_LIST',
-      detail: err.message,
-      hint: 'readRows(sheets.masterSkuList) was called with no tabName -- check whether _sheets_client.js requires one even for a single-tab sheet, and if so pass the correct tab name here.',
-    });
+    return res.status(500).json({ error: `Failed to read the master SKU list: ${err.message}` });
   }
+  const isBundle = sku => bundles.has(String(sku).toUpperCase()) || isBundleSku(sku);
 
   const onlyBrand = req.query.brand || null;
   const dryRun = req.query.dryRun === 'true';
   const force = req.query.force === 'true';
   const bundlesOnly = req.query.bundlesOnly === 'true'; // ADDED 2026-12-11
-
-  let bundles, bundleWarnings;
-  try {
-    ({ bundles, warnings: bundleWarnings } = await loadBundles());
-  } catch (err) {
-    return res.status(500).json({ error: `master SKU list (bundles) failed: ${err.message}` });
-  }
-  const isBundle = sku => bundles.has(String(sku).toUpperCase()) || isBundleSku(sku);
   const activeBrands = brands.filter(b => b.active && (!onlyBrand || b.id === onlyBrand));
 
   const now = toEstIso(new Date());
