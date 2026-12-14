@@ -5,7 +5,12 @@
  * 1. LOW INVENTORY — products with under 30 days of cover:
  *      🔴 CRITICAL  under 30 days even counting FBM stock (no backup)
  *      🟡 FBA LOW   FBA alone under 30 days, FBM brings it to 30+
- *    FBA units = fulfillable + reserved (Products Cache, latest complete day).
+ *    FBA units = Amazon stock that's sellable or about to be (CHANGED 2026-12-14
+ *    per Jaclyn): Available (fulfillable) + FC transfer (pendingTransshipment)
+ *    + FC processing + inbound receiving, pulled LIVE from Amazon's FBA
+ *    Inventory API when the email runs. Reserved for customer orders is NOT
+ *    counted (already sold). If the live pull fails for an account, falls back
+ *    to the Products Cache (fulfillable + reserved, latest complete day).
  *    FBM units = the FBA SKU's own seller-fulfilled quantity + its -SF twin's
  *    fbm_quantity (the "-SF product sheet" fbm tabs). Inbound is NOT counted.
  *    Days of cover are forecast day by day: normal days use the average daily
@@ -13,7 +18,10 @@
  *    orders sheet); days inside an event on the master Events tab count at
  *    EVENT_MULTIPLIER × (Brands column respected: blank = every brand, a
  *    brand's own row overrides it for that event + year).
- * 2. OUT OF STOCK — open periods in the OOS history sheet:
+ * 2. OUT OF STOCK — open periods in the OOS history sheet, EXCEPT a SKU whose
+ *    FBA units (above) are over 0 is left off (CHANGED 2026-12-14): stock that's
+ *    already at Amazon in transfer / processing / receiving isn't noise the team
+ *    needs. The OOS log itself still counts Available only.
  *      🔴 FULLY OOS  out at FBA and FBM ('all_inventory' period open)
  *      🟡 FBA OOS    out at FBA, still selling through FBM
  *
@@ -40,6 +48,8 @@ const brands = require('../config/brands');
 const sheets = require('../config/sheets');
 const { sendCronFailureAlert } = require('../_alerts');
 const { isoDate } = require('../_dates');
+const { spRequest } = require('../_spauth');            // ADDED 2026-12-14 — live FBA inventory
+const { accountForBrand } = require('../_account');
 
 const DAYS_THRESHOLD = 30;
 const VELOCITY_DAYS = 90;
@@ -66,6 +76,7 @@ module.exports = async (req, res) => {
   const preview = req.query.preview === 'true', force = req.query.force === 'true';
   const real = !testTo.length && !preview;
   const today = todayEt();
+  liveCache.clear(); // fresh live inventory every run (warm instances keep module state)
 
   try {
     if (real && !force) {
@@ -81,6 +92,8 @@ module.exports = async (req, res) => {
     for (const brand of brands.filter(b => b.active && !EXCLUDED_BRANDS.includes(b.id))) {
       const bName = brand.displayName || brand.id;
       const skip = sku => (brand.id === DISCONTINUED_LIST.brandId && discontinued && discontinued.skus.has(baseSku(sku)));
+      const live = await liveInventory(accountForBrand(brand), brand.marketplaceId || process.env.SP_MARKETPLACE_ID)
+        .catch(e => { notes.push(`${bName}: live Amazon inventory couldn't be read (${e.message.slice(0, 80)}) — used Sunday's numbers.`); return null; });
       const [cache, fbm, units, oosRows] = await Promise.all([
         latestComplete(sheets.products, brand.tabName, ['date', 'sku', 'asin', 'name', 'fulfillable_quantity', 'reserved_quantity', 'seller_fulfilled_quantity'], today).catch(() => []),
         latestComplete(SF_SHEET, `${brand.tabName} fbm`, ['date', 'fbm_sku', 'fba_sku', 'asin', 'fbm_quantity'], today).catch(() => []),
@@ -104,12 +117,18 @@ module.exports = async (req, res) => {
         const m = master.get(sku);
         if (!m || m.status !== 'LIVE' || skip(sku)) continue; // master-list LIVE Amazon SKUs only
         if (m.bundle || /^VMP_/i.test(sku)) continue;              // bundles & VMPs never hold their own inventory
-        const fbaUnits = num(r.fulfillable_quantity) + num(r.reserved_quantity);
+        // FBA units: live Available + FC transfer + FC processing + inbound receiving
+        // (never customer-order reserved). Fallback: cache fulfillable + reserved.
+        const d = live && live.get(sku);
+        const fbaUnits = d
+          ? num(d.fulfillableQuantity) + num(d.reservedQuantity && d.reservedQuantity.pendingTransshipmentQuantity)
+            + num(d.reservedQuantity && d.reservedQuantity.fcProcessingQuantity) + num(d.inboundReceivingQuantity)
+          : num(r.fulfillable_quantity) + num(r.reserved_quantity);
         const fbmUnits = num(r.seller_fulfilled_quantity) + (fbmBySku.has(sku) ? fbmBySku.get(sku) : (fbmByAsin.get(asin) || 0));
         const perDay = (units.get(asin) || 0) / VELOCITY_DAYS;
         const base = { brand: bName, brandId: brand.id, sku, asin, name: m.name || r.name || '', manager: m.manager, fbaUnits, fbmUnits, perDay };
         const o = openOos.get(asin);
-        if (o && o.fba) { // out of stock at FBA
+        if (o && o.fba && fbaUnits <= 0) { // out of stock at FBA (stock already at Amazon in transfer/processing/receiving = not OOS here)
           const fully = !!o.all || fbmUnits <= 0;
           oos.push({ ...base, level: fully ? 'FULLY' : 'FBA', since: o.fba, days: o.fba ? daysBetween(o.fba, today) : null });
           continue;
@@ -230,6 +249,35 @@ async function unitsByAsin(brand, today) {
   }
   return map;
 }
+// Live FBA inventory for one seller account + marketplace, with details
+// (ADDED 2026-12-14). Map(SKU_UPPER -> inventoryDetails). Cached per run.
+const liveCache = new Map();
+function liveInventory(account, marketplaceId) {
+  const key = `${account}|${marketplaceId}`;
+  if (!liveCache.has(key)) liveCache.set(key, (async () => {
+    const map = new Map();
+    let nextToken = null, pages = 0;
+    do {
+      const q = { granularityType: 'Marketplace', granularityId: marketplaceId, marketplaceIds: marketplaceId, details: 'true' };
+      if (nextToken) q.nextToken = nextToken;
+      let data, tries = 0;
+      for (;;) {
+        try { data = await spRequest('GET', '/fba/inventory/v1/summaries', q, null, account); break; }
+        catch (e) { if (++tries >= 4 || !/429|quota|throttl/i.test(e.message)) throw e; await sleep(2000 * tries); }
+      }
+      const payload = data.payload || data;
+      for (const it of payload.inventorySummaries || []) {
+        const sku = String(it.sellerSku || '').trim().toUpperCase();
+        if (sku) map.set(sku, it.inventoryDetails || {});
+      }
+      nextToken = (data.pagination && data.pagination.nextToken) || (payload.pagination && payload.pagination.nextToken) || null;
+      if (nextToken) await sleep(600); // 2 requests / second
+    } while (nextToken && ++pages < 200);
+    if (!map.size) throw new Error('Amazon returned no inventory');
+    return map;
+  })());
+  return liveCache.get(key);
+}
 async function loadMaster() {
   const rows = await csv(process.env.SHEET_MASTER_SKU_LIST, MASTER_GID);
   const head = (rows[0] || []).map(h => h.trim().toLowerCase());
@@ -327,7 +375,7 @@ function buildHtml({ low, oos }, today, who, notes, testRecipients) {
     return `<tr><td style="padding:16px 32px 4px;"><div style="font-size:18px;font-weight:700;color:#001F60;font-family:Georgia,'Times New Roman',serif;border-bottom:2px solid #24E9A3;padding-bottom:4px;">${esc(b)}</div>${lowTable}${oosTable}</td></tr>`;
   }).join('');
   const scope = who && who !== 'all' ? `Your SKUs only — the full every-brand email goes to ${ALWAYS_TO.join(', ')}.` : '';
-  const foot = [`Days of cover = units ÷ average daily sales over the last ${VELOCITY_DAYS} days (FBA and -SF SKUs), forecast day by day; days inside an event on the Events tab count at ${EVENT_MULTIPLIER}× sales. FBA = fulfillable + reserved; inbound shipments are not counted. Data: Sunday's syncs.`,
+  const foot = [`Days of cover = units ÷ average daily sales over the last ${VELOCITY_DAYS} days (FBA and -SF SKUs), forecast day by day; days inside an event on the Events tab count at ${EVENT_MULTIPLIER}× sales. FBA units = Amazon's Available + FC transfer + FC processing + inbound receiving, as of when this email ran (units reserved for customer orders and shipments still on the way are not counted); a product with any of those units isn't listed as out of stock. Sales and FBM: Sunday's syncs.`,
     `Left out: bundles and VMPs (they sell from their component SKUs, which are checked individually), dearcloud and Cosmette (closing), Cimeosil, Collagelée, Hillside, SKUs not LIVE on the master list, and Crème Shop SKUs on the "${skipTab || 'discontinued'}" tab of The Creme Shop Listing Tracking (by base SKU — -LABEL / -STICKERLESS versions included).`, ...notes,
     testRecipients ? `TEST SEND — the real email would go to: ${testRecipients.join(', ')}.` : ''].filter(Boolean).map(n => `<div style="font-size:11px;color:#9ba8c0;margin-top:4px;">${esc(n)}</div>`).join('');
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="x-apple-disable-message-reformatting"></head>
