@@ -324,7 +324,7 @@ function productScorecard(orders, shopping, push) {
   for (const [id, a] of p) {
     if (!a.cost && !a.orders.size) continue;
     const n = a.orders.size;
-    push({ report: 'product_scorecard', period: 'last 90 days', campaign: '', dimension: a.sku || id, label: a.title || id,
+    push({ report: 'product_scorecard', period: 'last 90 days', campaign: '', dimension: a.sku || id, label: a.title || (a.cost ? id : '(no Google Shopping activity)'),
       impressions: r2(a.imp), clicks: r2(a.clk), cost: r2(a.cost), conversions: r2(a.c), conversion_value: r2(a.v),
       roas: a.cost ? r2(a.v / a.cost) : '',
       detail: `Shopify: ${n} orders, ${a.units} units, $${r2(a.rev)}` + (n ? `; ${Math.round(a.ret.size / n * 100)}% returning customers; ${Math.round(a.sub.size / n * 100)}% subscription; ${a.gOrders.size} orders from Google ads` : '') });
