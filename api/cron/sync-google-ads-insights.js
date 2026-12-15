@@ -155,8 +155,8 @@ module.exports = async (req, res) => {
 
   // ── Google's new vs returning ───────────────────────────────────────────
   await monthly('new_vs_returning', `
-    SELECT campaign.name, segments.month, segments.new_versus_returning_customers, metrics.impressions, metrics.clicks,
-           metrics.cost_micros, metrics.conversions, metrics.conversions_value
+    SELECT campaign.name, segments.month, segments.new_versus_returning_customers,
+           metrics.conversions, metrics.conversions_value
     FROM campaign WHERE ${dateWhere} AND metrics.conversions > 0`,
     r => ({ campaign: r.campaign.name, dimension: 'customer', label: prettyEnum(r.segments.newVersusReturningCustomers) }));
 
