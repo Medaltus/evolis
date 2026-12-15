@@ -178,6 +178,10 @@
       "schedule": "15 7 * * *"
     },
     {
+      "path": "/api/cron/sync-google-ads-insights",
+      "schedule": "45 7 * * *"
+    },
+    {
       "path": "/api/cron/sync-shopify-returns",
       "schedule": "22 7 * * *"
     },

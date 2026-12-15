@@ -12,11 +12,24 @@
  *   yesterday — full yesterday
  *   week      — ?start=YYYY-MM-DD&end=YYYY-MM-DD
  *
+ * ADDED 2026-12-15 per Jaclyn (Google Ads questions) — 6 columns at the END:
+ *   customer_type        new | returning (Shopify's customerOrderIndex: 1 = first order)
+ *   customer_order_index the customer's nth order with the store
+ *   traffic_source       first visit before the order, e.g. "google / cpc", "direct"
+ *   utm_campaign         first visit's utm_campaign
+ *   google_ads           TRUE when that visit came from a Google ad (gclid in
+ *                        the landing page, or utm source google + paid medium)
+ *   sales_channel        Shopify app the order came through (Online Store, Recharge…)
+ * From Shopify's customerJourneySummary. Subscription renewals and manual
+ * orders have no visit, so traffic_source is "none (no visit)" for those. If
+ * the app's access doesn't include journey data, the columns stay blank and
+ * the run still succeeds (see journeyNote in the response).
+ *
  * Sheet: SHOPIFY_ORDERS_SHEET (single tab, gid=0)
  * Schedule: daily at 7AM UTC ("0 7 * * *")
  */
 
-const { ensureTab, appendRows, replaceRows, readRows } = require('../config/_sheets_client');
+const { ensureTab, appendRows, replaceRows, readRows, updateRange } = require('../config/_sheets_client');
 const { sendCronFailureAlert }            = require('../_alerts');
 
 const STORE_DOMAIN  = process.env.SHOPIFY_STORE_DOMAIN;
@@ -38,6 +51,8 @@ const HEADERS = [
   'promotion_discount', 'item_price', 'quantity_ordered',
   'quantity_shipped', 'unit_count', 'sku', 'brand', 'last_updated',
   'shopify_variant_id', 'shopify_product_id', 'shopify_item_id',
+  // ADDED 2026-12-15 — appended at the end (see note above)
+  'customer_type', 'customer_order_index', 'traffic_source', 'utm_campaign', 'google_ads', 'sales_channel',
 ];
 
 module.exports = async (req, res) => {
@@ -77,7 +92,15 @@ module.exports = async (req, res) => {
   let cursor = null;
   let page   = 0;
 
-  const query = `
+  const JOURNEY = `
+            app { name }
+            customerJourneySummary {
+              customerOrderIndex
+              firstVisit { source sourceType landingPage utmParameters { source medium campaign } }
+              lastVisit  { source sourceType landingPage utmParameters { source medium campaign } }
+            }`;
+  let withJourney = true, journeyNote = '';
+  const buildQuery = () => `
     query GetOrders($first: Int!, $after: String, $filter: String!) {
       orders(first: $first, after: $after, query: $filter, sortKey: CREATED_AT) {
         edges {
@@ -89,7 +112,7 @@ module.exports = async (req, res) => {
             displayFulfillmentStatus
             displayFinancialStatus
             tags
-            discountCodes
+            discountCodes${withJourney ? JOURNEY : ''}
             totalPriceSet      { shopMoney { amount } }
             totalDiscountsSet  { shopMoney { amount } }
             lineItems(first: 20) {
@@ -118,7 +141,17 @@ module.exports = async (req, res) => {
     const variables = { first: 50, after: cursor, filter };
 
     try {
-      const resp = await shopifyGraphQL(accessToken, query, variables);
+      let resp;
+      try {
+        resp = await shopifyGraphQL(accessToken, buildQuery(), variables);
+      } catch (e) {
+        // Journey fields need extra access on some apps — fall back without them
+        if (!withJourney || !/journey|app\b|access|denied|field/i.test(e.message)) throw e;
+        withJourney = false;
+        journeyNote = `customer journey fields unavailable (${e.message.slice(0, 120)}) — new columns left blank`;
+        console.warn('[sync-shopify-orders]', journeyNote);
+        resp = await shopifyGraphQL(accessToken, buildQuery(), variables);
+      }
       const edges = resp?.orders?.edges || [];
 
       for (const edge of edges) {
@@ -159,6 +192,7 @@ module.exports = async (req, res) => {
     const isSub       = tags.some(t => t.toLowerCase() === 'subscription') ? 'TRUE' : 'FALSE';
     const isB2B       = tags.some(t => t.toLowerCase() === 'b2b') ? 'TRUE' : 'FALSE';
     const isFulfilled = status === 'FULFILLED';
+    const journey     = describeJourney(order, withJourney);
 
     for (const edge of order.lineItems?.edges || []) {
       const li       = edge.node;
@@ -200,6 +234,7 @@ module.exports = async (req, res) => {
         shopify_variant_id: shopifyVariantId,
         shopify_product_id: shopifyProductId,
         shopify_item_id:    shopifyItemId,
+        ...journey,
       });
     }
   }
@@ -221,6 +256,9 @@ module.exports = async (req, res) => {
   // mode=week re-run to pick up — rare enough not to warrant a wider
   // default window, but worth knowing this isn't literally forever-live.
   const token        = await ensureTab(SHEET_ID, TAB_NAME, HEADERS);
+  // ensureTab never rewrites an existing header row — write it so the
+  // 2026-12-15 columns get their headers (same order, only appended).
+  await updateRange(SHEET_ID, `${TAB_NAME}!A1`, [HEADERS], token);
   const existingRows = await readRows(SHEET_ID, TAB_NAME);
 
   const existingByKey = new Map();
@@ -233,6 +271,9 @@ module.exports = async (req, res) => {
   lineItems.forEach(item => {
     const key = `${item.order_id}||${item.sku}`;
     if (existingByKey.has(key)) updatedCount++; else newCount++;
+    // Keep journey columns already saved if this run couldn't read them
+    const prev = existingByKey.get(key);
+    if (prev && !withJourney) ['customer_type','customer_order_index','traffic_source','utm_campaign','google_ads','sales_channel'].forEach(h => { item[h] = prev[h] ?? ''; });
     existingByKey.set(key, item); // overwrite if present, insert if not
   });
 
@@ -252,6 +293,7 @@ module.exports = async (req, res) => {
   console.log(`[sync-shopify-orders] ${newCount} new rows, ${updatedCount} existing rows refreshed, ${outputRows.length} total`);
 
   return res.status(200).json({
+    journeyNote: journeyNote || undefined,
     new:       newCount,
     updated:   updatedCount,
     totalRows: outputRows.length,
@@ -282,6 +324,29 @@ async function getShopifyToken() {
 }
 
 // ── Shopify GraphQL ───────────────────────────────────────────────────────────
+
+// ADDED 2026-12-15 — new/returning + traffic source for one order
+function describeJourney(order, withJourney) {
+  const blank = { customer_type: '', customer_order_index: '', traffic_source: '', utm_campaign: '', google_ads: '', sales_channel: '' };
+  if (!withJourney) return blank;
+  const j = order.customerJourneySummary || null;
+  const idx = j && j.customerOrderIndex != null ? parseInt(j.customerOrderIndex, 10) : null;
+  const v = j && (j.firstVisit || j.lastVisit);
+  const utm = (v && v.utmParameters) || {};
+  const landing = String((v && v.landingPage) || '');
+  const src = String(utm.source || (v && v.source) || '').toLowerCase();
+  const med = String(utm.medium || (v && v.sourceType) || '').toLowerCase();
+  const gclid = /[?&](gclid|gbraid|wbraid)=/i.test(landing) || [j && j.lastVisit, j && j.firstVisit].some(x => x && /[?&](gclid|gbraid|wbraid)=/i.test(String(x.landingPage || '')));
+  const googlePaid = gclid || (/google/.test(src) && /(cpc|ppc|paid|ads|pmax|shopping)/.test(med));
+  return {
+    customer_type: idx == null ? '' : (idx <= 1 ? 'new' : 'returning'),
+    customer_order_index: idx == null ? '' : idx,
+    traffic_source: v ? [src || 'unknown', med].filter(Boolean).join(' / ') : 'none (no visit)',
+    utm_campaign: utm.campaign || '',
+    google_ads: googlePaid ? 'TRUE' : 'FALSE',
+    sales_channel: (order.app && order.app.name) || '',
+  };
+}
 
 async function shopifyGraphQL(token, query, variables = {}) {
   const resp = await fetch(
