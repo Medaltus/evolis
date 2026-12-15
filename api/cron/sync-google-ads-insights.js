@@ -99,8 +99,7 @@ module.exports = async (req, res) => {
     campaigns = await gaql(`
       SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type,
              campaign.bidding_strategy_type, campaign.maximize_conversion_value.target_roas,
-             campaign.target_roas.target_roas, campaign.maximize_conversions.target_cpa_micros,
-             campaign.start_date
+             campaign.maximize_conversions.target_cpa_micros
       FROM campaign WHERE campaign.status != 'REMOVED'`);
   } catch (err) {
     await sendCronFailureAlert('sync-google-ads-insights', err.message, { Stage: 'campaign list' });
@@ -386,7 +385,12 @@ async function googleAdsSearch(accessToken, query) {
       headers: { Authorization: `Bearer ${accessToken}`, 'developer-token': DEV_TOKEN, 'login-customer-id': LOGIN_CUSTOMER_ID, 'Content-Type': 'application/json' },
       body: JSON.stringify(pageToken ? { query, pageToken } : { query }),
     });
-    if (!resp.ok) throw new Error(`Google Ads API ${resp.status}: ${(await resp.text()).replace(/\s+/g, ' ').slice(0, 300)}`);
+    if (!resp.ok) {
+      const text = await resp.text();
+      let msg = text.replace(/\s+/g, ' ').slice(0, 300);
+      try { const errs = JSON.parse(text).error.details[0].errors; msg = errs.map(e => e.message).join(' | '); } catch (_) {}
+      throw new Error(`Google Ads API ${resp.status}: ${msg}`);
+    }
     const j = await resp.json();
     out.push(...(j.results || []));
     pageToken = j.nextPageToken;
