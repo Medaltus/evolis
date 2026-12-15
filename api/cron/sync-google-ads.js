@@ -1,6 +1,7 @@
 /**
  * api/cron/sync-google-ads.js
- * Runs daily — pulls yesterday's Google Ads campaign performance and
+ * Runs daily — pulls the last 30 days of Google Ads campaign performance
+ * (re-pulled every day so late-credited sales land — CHANGED 2026-12-15) and
  * writes one row per campaign per day to the ads tab on the Shopify sheet.
  * Computes ACOS using Shopify revenue from the orders tab for that date.
  * Deduplicates on date + campaign_name — safe to re-run.
@@ -427,11 +428,19 @@ function easternAnchor(date = new Date()) {
 function getDateRange(mode, req) {
   const pad = n => String(n).padStart(2, '0');
 
+  // CHANGED 2026-12-15 per Jaclyn — the daily run now re-pulls the LAST 30 DAYS
+  // (ending yesterday), not just yesterday. Google Ads credits a sale to the
+  // day of the CLICK, often days later, so a day saved once stayed at $0
+  // forever (December showed $0 while Google had $119 on Dec 13). Rows are
+  // upserted on date + campaign, so re-pulling is safe. 30 days = Google's
+  // default conversion window.
   if (mode === 'yesterday') {
     const d = easternAnchor();
     d.setUTCDate(d.getUTCDate() - 1);
-    const y = d.getUTCFullYear(), m = pad(d.getUTCMonth() + 1), day = pad(d.getUTCDate());
-    return { startDate: `${y}-${m}-${day}`, endDate: `${y}-${m}-${day}` };
+    const fmt = x => `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`;
+    const end = fmt(d);
+    d.setUTCDate(d.getUTCDate() - 29);
+    return { startDate: fmt(d), endDate: end };
   }
 
   if (mode === 'week') {
