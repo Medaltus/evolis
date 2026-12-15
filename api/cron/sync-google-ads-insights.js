@@ -258,12 +258,15 @@ function googleVsShopify(orders, gMonthly, months, push) {
   for (const r of byOrder.values()) {
     const ym = String(r.date || '').slice(0, 7);
     if (!yms.has(ym)) continue;
-    const a = s.get(ym) || { all: [0, 0], g: [0, 0], gNew: [0, 0], gRet: [0, 0], gSub: [0, 0], allSub: [0, 0], allRet: [0, 0] };
+    const a = s.get(ym) || { all: [0, 0], g: [0, 0], gNew: [0, 0], gRet: [0, 0], gSub: [0, 0], allSub: [0, 0], allRet: [0, 0], feed: [0, 0], gOrg: [0, 0] };
     const v = num(r.order_total);
     const add = (k) => { a[k][0]++; a[k][1] += v; };
     add('all');
     if (r.is_subscription === 'TRUE') add('allSub');
     if (r.customer_type === 'returning') add('allRet');
+    const ts = String(r.traffic_source || '');
+    if (/product_sync/i.test(ts)) add('feed');
+    else if (/^google \/ (seo|organic)/i.test(ts)) add('gOrg');
     if (r.google_ads === 'TRUE') {
       add('g');
       if (r.customer_type === 'new') add('gNew');
@@ -286,7 +289,9 @@ function googleVsShopify(orders, gMonthly, months, push) {
     line('shopify', 'Shopify — subscription orders', 'allSub', '');
     if (hasJourney) {
       line('shopify', 'Shopify — returning-customer orders', 'allRet', '');
-      line('shopify_google', 'Shopify — orders that came from a Google ad', 'g', 'gclid on the landing page or utm google + paid medium; roas = this revenue ÷ Google spend');
+      line('shopify_google', 'Shopify — orders from Google product-feed links (Shopping/PMax ads OR free listings)', 'feed', 'first visit "google / product_sync" — Shopify can\'t tell a paid Shopping/PMax click from a free listing click here');
+      line('shopify', 'Shopify — orders from Google search, labeled organic', 'gOrg', 'first visit "google / seo" or "google / organic" — may include ad clicks, since the ads carry no utm tags');
+      line('shopify_google', 'Shopify — orders tagged as a Google ad click', 'g', 'utm google + paid medium (cpc/paid). Stays 0 until the Google Ads account adds utm tags (final URL suffix); roas = this revenue ÷ Google spend');
       line('shopify_google', '   of which new customers', 'gNew', '');
       line('shopify_google', '   of which returning customers', 'gRet', '');
       line('shopify_google', '   of which subscription orders', 'gSub', '');
