@@ -19,7 +19,12 @@
  *   utm_campaign         first visit's utm_campaign
  *   google_ads           TRUE when that visit came from a Google ad (gclid in
  *                        the landing page, or utm source google + paid medium)
- *   sales_channel        Shopify app the order came through (Online Store, Recharge…)
+ *   sales_channel        Shopify app the order came through (Online Store, Appstle Subscription…)
+ *   landing_page         first visit's landing URL (trimmed), so Google-ad clicks (gclid) can be checked
+ * is_subscription FIXED 2026-12-15: was only TRUE for a tag exactly "subscription",
+ * which Appstle never sets — every subscription order showed FALSE. Now TRUE
+ * when any tag contains "subscription" or the order came through a
+ * subscription app (e.g. Appstle Subscription).
  * From Shopify's customerJourneySummary. Subscription renewals and manual
  * orders have no visit, so traffic_source is "none (no visit)" for those. If
  * the app's access doesn't include journey data, the columns stay blank and
@@ -53,6 +58,7 @@ const HEADERS = [
   'shopify_variant_id', 'shopify_product_id', 'shopify_item_id',
   // ADDED 2026-12-15 — appended at the end (see note above)
   'customer_type', 'customer_order_index', 'traffic_source', 'utm_campaign', 'google_ads', 'sales_channel',
+  'landing_page', // ADDED 2026-12-15 — first visit's landing URL (shows gclid / utm tags)
 ];
 
 module.exports = async (req, res) => {
@@ -189,7 +195,7 @@ module.exports = async (req, res) => {
     const discount    = round2(parseFloat(order.totalDiscountsSet?.shopMoney?.amount || '0'));
     const tags        = order.tags || [];
     const discCodes   = (order.discountCodes || []).join(', ');
-    const isSub       = tags.some(t => t.toLowerCase() === 'subscription') ? 'TRUE' : 'FALSE';
+    const isSub       = (tags.some(t => /subscri/i.test(t)) || /subscri/i.test((order.app && order.app.name) || '')) ? 'TRUE' : 'FALSE';
     const isB2B       = tags.some(t => t.toLowerCase() === 'b2b') ? 'TRUE' : 'FALSE';
     const isFulfilled = status === 'FULFILLED';
     const journey     = describeJourney(order, withJourney);
@@ -273,7 +279,7 @@ module.exports = async (req, res) => {
     if (existingByKey.has(key)) updatedCount++; else newCount++;
     // Keep journey columns already saved if this run couldn't read them
     const prev = existingByKey.get(key);
-    if (prev && !withJourney) ['customer_type','customer_order_index','traffic_source','utm_campaign','google_ads','sales_channel'].forEach(h => { item[h] = prev[h] ?? ''; });
+    if (prev && !withJourney) ['customer_type','customer_order_index','traffic_source','utm_campaign','google_ads','sales_channel','landing_page'].forEach(h => { item[h] = prev[h] ?? ''; });
     existingByKey.set(key, item); // overwrite if present, insert if not
   });
 
@@ -327,7 +333,7 @@ async function getShopifyToken() {
 
 // ADDED 2026-12-15 — new/returning + traffic source for one order
 function describeJourney(order, withJourney) {
-  const blank = { customer_type: '', customer_order_index: '', traffic_source: '', utm_campaign: '', google_ads: '', sales_channel: '' };
+  const blank = { customer_type: '', customer_order_index: '', traffic_source: '', utm_campaign: '', google_ads: '', sales_channel: '', landing_page: '' };
   if (!withJourney) return blank;
   const j = order.customerJourneySummary || null;
   const idx = j && j.customerOrderIndex != null ? parseInt(j.customerOrderIndex, 10) : null;
@@ -345,6 +351,7 @@ function describeJourney(order, withJourney) {
     utm_campaign: utm.campaign || '',
     google_ads: googlePaid ? 'TRUE' : 'FALSE',
     sales_channel: (order.app && order.app.name) || '',
+    landing_page: landing.slice(0, 300),
   };
 }
 
