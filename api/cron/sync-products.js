@@ -138,6 +138,10 @@ const { OFFER_HEADERS, IMAGE_HEADERS = [] } = require('../config/product-offer-c
 const SHEET_HEADERS = [...HEADERS, ...OFFER_HEADERS, ...IMAGE_HEADERS];
 // ADDED 2026-11-13 — the images column sits after the offer columns (AL).
 const IMAGES_COL = colLetterOf(SHEET_HEADERS.indexOf('images'));
+// ADDED 2026-12-16 — images is now the first of this cron's trailing columns
+// (images + the reserved breakdown, AL–AO); all written in the row's one call.
+const TRAILING_HEADERS = SHEET_HEADERS.slice(SHEET_HEADERS.indexOf('images'));
+const TRAILING_LAST_COL = colLetterOf(SHEET_HEADERS.length - 1);
 
 // Column letters for the formulas below — spelled out once here so a
 // future HEADERS reorder doesn't silently break the formula strings.
@@ -469,7 +473,8 @@ module.exports = async (req, res) => {
       if (imagesReady[item.brandTabName] && IMAGES_COL) {
         await batchWriteRanges(tabTokens[item.brandTabName], [
           { range, values: [row] },
-          { range: `${item.brandTabName}!${IMAGES_COL}${rowNumber}`, values: [[row.images || '']] },
+          { range: `${item.brandTabName}!${IMAGES_COL}${rowNumber}:${TRAILING_LAST_COL}${rowNumber}`,
+            values: [[row.images || '', row.fcTransfer ?? '', row.fcProcessing ?? '', row.customerOrders ?? '']] },
         ]);
       } else {
         await updateRange(sheets.products, range, [row], tabTokens[item.brandTabName], 'USER_ENTERED');
@@ -656,7 +661,13 @@ async function buildProductRow(item, dateStr, nowIso, rowNumber, units90d) {
     // AND inbound (still in transit, not physically on hand yet) — per
     // exact definition given 2026-07-20.
     `=${COL_FULFILLABLE}${rowNumber}+${COL_RESERVED}${rowNumber}+${COL_SELLER_FULFILLED}${rowNumber}`,
-  ], { images: imagesStr });
+  ], {
+    images: imagesStr,
+    // ADDED 2026-12-16 — reserved_quantity breakdown (see config/product-offer-columns.js)
+    fcTransfer:     inv.reservedQuantity?.pendingTransshipmentQuantity ?? '',
+    fcProcessing:   inv.reservedQuantity?.fcProcessingQuantity ?? '',
+    customerOrders: inv.reservedQuantity?.pendingCustomerOrderQuantity ?? '',
+  });
 }
 
 // ── API calls ───────────────────────────────────────────────────────────────
@@ -1022,7 +1033,7 @@ const imagesReady = {};
 let productsGridCache = null;
 async function prepareImagesColumn(tabName, token) {
   if (imagesReady[tabName] || !IMAGES_COL) return;
-  const idx = SHEET_HEADERS.indexOf('images');
+  const idx = SHEET_HEADERS.length - 1; // last trailing column (CHANGED 2026-12-16 — was the images column)
   if (!productsGridCache) {
     const meta = await sheetsCall(token, 'GET', `/${sheets.products}?fields=sheets.properties(sheetId,title,gridProperties)`);
     productsGridCache = Object.fromEntries((meta.sheets || []).map(x => [x.properties.title, x.properties]));
@@ -1033,7 +1044,7 @@ async function prepareImagesColumn(tabName, token) {
       sheetId: props.sheetId, dimension: 'COLUMNS', length: idx + 1 - props.gridProperties.columnCount } }] });
     props.gridProperties.columnCount = idx + 1;
   }
-  await batchWriteRanges(token, [{ range: `${tabName}!${IMAGES_COL}1`, values: [['images']] }]);
+  await batchWriteRanges(token, [{ range: `${tabName}!${IMAGES_COL}1:${TRAILING_LAST_COL}1`, values: [TRAILING_HEADERS] }]);
   imagesReady[tabName] = true;
 }
 

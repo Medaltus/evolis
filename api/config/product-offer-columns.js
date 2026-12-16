@@ -19,5 +19,14 @@ module.exports = {
   // (so nothing existing moves). One cell per SKU per day: each image slot's
   // current Amazon image ID, e.g. "MAIN:71aBc… | PT01:81xYz…". A replaced
   // image (new infographic, new main photo) shows up as a changed ID.
-  IMAGE_HEADERS: ['images'],
+  //
+  // ADDED 2026-12-16 per Jaclyn — the reserved_quantity breakdown, right after
+  // images (same write, same row call). reserved_quantity (column E) stays the
+  // TOTAL so nothing that reads it changes. Seller Central shows FC transfer
+  // under "On-hand"; the API files it under reserved.
+  //   fc_transfer_quantity             reservedQuantity.pendingTransshipmentQuantity (moving between Amazon warehouses — sellable soon)
+  //   fc_processing_quantity           reservedQuantity.fcProcessingQuantity (being checked in / processed — sellable soon)
+  //   customer_order_reserved_quantity reservedQuantity.pendingCustomerOrderQuantity (already sold — NOT stock)
+  // Rows written before 2026-12-16 have these blank.
+  IMAGE_HEADERS: ['images', 'fc_transfer_quantity', 'fc_processing_quantity', 'customer_order_reserved_quantity'],
 };
