@@ -246,6 +246,22 @@
       "schedule": "31 4 * * *"
     },
     {
+      "path": "/api/cron/sync-ads-detail-request",
+      "schedule": "22 3 * * *"
+    },
+    {
+      "path": "/api/cron/sync-ads-detail-request?account=hol",
+      "schedule": "26 3 * * *"
+    },
+    {
+      "path": "/api/cron/sync-ads-detail-process",
+      "schedule": "35,50 4-5 * * *"
+    },
+    {
+      "path": "/api/cron/sync-ads-detail-process?account=hol",
+      "schedule": "40,55 4-5 * * *"
+    },
+    {
       "path": "/api/cron/sync-advertising-process-ca",
       "schedule": "35 4 * * *"
     },

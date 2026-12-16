@@ -443,3 +443,7 @@ function toEstIso(date) {
   const p = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}.000Z`;
 }
+
+// ADDED 2026-12-16 — shared with sync-ads-detail-process.js so both match
+// campaign names to brands the same way.
+module.exports.identifyBrand = identifyBrand;

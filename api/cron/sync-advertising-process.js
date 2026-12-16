@@ -42,6 +42,11 @@ const SUMMARY_HEADERS = [
   'sp_spend', 'sp_sales', 'sp_ad_units', 'sp_acos', 'sp_campaigns_running',
   'sb_spend', 'sb_sales', 'sb_ad_units', 'sb_acos', 'sb_campaigns_running',
   'sd_spend', 'sd_sales', 'sd_ad_units', 'sd_acos', 'sd_campaigns_running',
+  // ADDED 2026-12-16 per Jaclyn — ad ORDERS so PPC conversion rate (CVR) can
+  // be calculated. Same reports, already downloaded: SP purchases7d,
+  // SB purchases, SD purchases. cvr = ad_orders / clicks × 100.
+  // Appended at the end; rows written before this have them blank.
+  'ad_orders', 'cvr', 'sp_orders', 'sb_orders', 'sd_orders',
 ];
 const ASIN_HEADERS = [
   'year', 'month', 'asin', 'ad_units', 'spend', 'sales',
@@ -748,6 +753,7 @@ module.exports = async (req, res) => {
         adType:             'sp', // ADDED 2026-09-04 — see brandTypeTotals below
         sales14d:           r.sales7d           || 0,
         unitsSoldClicks14d: r.unitsSoldClicks7d || 0,
+        orders:             r.purchases7d       || 0, // ADDED 2026-12-16
       })),
       ...sbRows.map(r => ({
         ...r,
@@ -755,6 +761,7 @@ module.exports = async (req, res) => {
         spend:               r.cost      || r.spend      || 0,
         sales14d:            r.sales     || r.sales14d    || 0,
         unitsSoldClicks14d:  r.purchases || r.purchases14d || 0,
+        orders:              r.purchases || 0, // ADDED 2026-12-16
       })),
       ...(sdCampRows || []).map(r => ({
         ...r,
@@ -762,6 +769,7 @@ module.exports = async (req, res) => {
         spend:               r.cost      || 0,
         sales14d:            r.sales     || 0,
         unitsSoldClicks14d:  r.unitsSold || 0,
+        orders:              r.purchases || 0, // ADDED 2026-12-16
       })),
     ];
 
@@ -780,7 +788,8 @@ module.exports = async (req, res) => {
         console.log(`[sync-advertising-process] unmatched campaign: "${r.campaignName}"`);
         return;
       }
-      if (!brandTotals[tabName]) brandTotals[tabName] = { impressions: 0, clicks: 0, spend: 0, sales: 0, adUnits: 0 };
+      if (!brandTotals[tabName]) brandTotals[tabName] = { impressions: 0, clicks: 0, spend: 0, sales: 0, adUnits: 0, orders: 0 };
+      brandTotals[tabName].orders      += r.orders             || 0; // ADDED 2026-12-16
       brandTotals[tabName].impressions += r.impressions        || 0;
       brandTotals[tabName].clicks      += r.clicks             || 0;
       brandTotals[tabName].spend       += r.spend              || 0;
@@ -788,10 +797,11 @@ module.exports = async (req, res) => {
       brandTotals[tabName].adUnits     += r.unitsSoldClicks14d || 0;
 
       if (!brandTypeTotals[tabName]) {
-        brandTypeTotals[tabName] = { sp: { spend: 0, sales: 0, adUnits: 0 }, sb: { spend: 0, sales: 0, adUnits: 0 }, sd: { spend: 0, sales: 0, adUnits: 0 } };
+        brandTypeTotals[tabName] = { sp: { spend: 0, sales: 0, adUnits: 0, orders: 0 }, sb: { spend: 0, sales: 0, adUnits: 0, orders: 0 }, sd: { spend: 0, sales: 0, adUnits: 0, orders: 0 } };
       }
       const tt = brandTypeTotals[tabName][r.adType];
       if (tt) {
+        tt.orders  += r.orders             || 0; // ADDED 2026-12-16
         tt.spend   += r.spend              || 0;
         tt.sales   += r.sales14d           || 0;
         tt.adUnits += r.unitsSoldClicks14d || 0;
@@ -806,7 +816,7 @@ module.exports = async (req, res) => {
       sheetOpIndex++;
 
       try {
-        const t    = brandTotals[brand.tabName] || { impressions: 0, clicks: 0, spend: 0, sales: 0, adUnits: 0 };
+        const t    = brandTotals[brand.tabName] || { impressions: 0, clicks: 0, spend: 0, sales: 0, adUnits: 0, orders: 0 };
         const acos = t.sales  > 0 ? round2((t.spend / t.sales) * 100)            : null;
         const roas = t.spend  > 0 ? round2(t.sales / t.spend)                     : null;
         const ctr  = t.impressions > 0 ? round2((t.clicks / t.impressions) * 100) : 0;
@@ -819,7 +829,7 @@ module.exports = async (req, res) => {
         // fallback. cc (campaign counts) falls back to '' per-type rather
         // than 0, since a fetch failure (see getEnabledCampaignCountsByBrand)
         // means "unknown this run", not "confirmed zero".
-        const tt = brandTypeTotals[brand.tabName] || { sp: {spend:0,sales:0,adUnits:0}, sb: {spend:0,sales:0,adUnits:0}, sd: {spend:0,sales:0,adUnits:0} };
+        const tt = brandTypeTotals[brand.tabName] || { sp: {spend:0,sales:0,adUnits:0,orders:0}, sb: {spend:0,sales:0,adUnits:0,orders:0}, sd: {spend:0,sales:0,adUnits:0,orders:0} };
         const cc = enabledCampaignCounts[brand.tabName] || {};
         const typeAcos = x => x.sales > 0 ? round2((x.spend / x.sales) * 100) : null;
 
@@ -828,6 +838,8 @@ module.exports = async (req, res) => {
           round2(tt.sp.spend), round2(tt.sp.sales), tt.sp.adUnits, typeAcos(tt.sp), cc.sp ?? '',
           round2(tt.sb.spend), round2(tt.sb.sales), tt.sb.adUnits, typeAcos(tt.sb), cc.sb ?? '',
           round2(tt.sd.spend), round2(tt.sd.sales), tt.sd.adUnits, typeAcos(tt.sd), cc.sd ?? '',
+          // ADDED 2026-12-16 — orders + CVR
+          t.orders, t.clicks > 0 ? round2((t.orders / t.clicks) * 100) : 0, tt.sp.orders, tt.sb.orders, tt.sd.orders,
         ];
 
         const tok      = await ensureTabOnce(SHEET_AD_SUMMARY, brand.tabName, SUMMARY_HEADERS);
