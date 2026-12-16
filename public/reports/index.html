@@ -1676,16 +1676,26 @@ details.inci-toggle[open] summary::before{content:'▾ ';}
 
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
-          <div class="card-title" style="margin-bottom:0;">Sales by Quarter <span style="font-weight:400;color:var(--muted);">(completed quarters)</span></div>
+          <div class="card-title" style="margin-bottom:0;">Sales by Quarter <span style="font-weight:400;color:var(--muted);">(completed quarters + quarter to date)</span></div>
           <div class="period-pills" id="proj-quarter-pills" style="display:flex;background:var(--white);border:1px solid var(--border);border-radius:999px;padding:4px;gap:2px;"></div>
         </div>
         <div style="overflow-x:auto;">
+          <div class="card-title" style="font-size:14px;margin:2px 0 8px;">Amazon</div>
           <table class="data-table" id="proj-quarter-table">
             <thead id="proj-quarter-thead"></thead>
             <tbody id="proj-quarter-tbody"><tr><td style="color:var(--muted);">Loading…</td></tr></tbody>
           </table>
         </div>
-        <div class="ppc-note">ℹ Amazon orders, excluding cancelled, pending and Vine — same rules as the Sales &gt; Amazon tab. Products are the LIVE catalog SKUs on the Product Short Name sheet; bundles and retired ASINs are grouped into "Other" so the Total matches all Amazon sales. Inventory Available is today's Amazon figure (FBA + inbound receiving + seller-fulfilled − reserved), same as the Inventory page. The quarter in progress appears once it ends.</div>
+        <div style="overflow-x:auto;margin-top:22px;">
+          <div class="card-title" style="font-size:14px;margin:2px 0 8px;">Website <span style="font-weight:400;color:var(--muted);">(evolisproducts.com)</span></div>
+          <table class="data-table" id="proj-quarter-web-table">
+            <thead id="proj-quarter-web-thead"></thead>
+            <tbody id="proj-quarter-web-tbody"><tr><td style="color:var(--muted);">Loading…</td></tr></tbody>
+          </table>
+        </div>
+        <div id="proj-quarter-web-note" style="display:none;margin-top:8px;font-size:11px;font-style:italic;color:var(--muted);"></div>
+        <div id="proj-quarter-qtd-note" style="display:none;margin-top:10px;padding:8px 12px;background:var(--sand);border-radius:8px;font-size:11px;color:var(--navy);"></div>
+        <div class="ppc-note">ℹ Amazon orders, excluding cancelled, pending and Vine — same rules as the Sales &gt; Amazon tab. Products are the LIVE catalog SKUs on the Product Short Name sheet; bundles and retired ASINs are grouped into "Other" so the Total matches all Amazon sales. Inventory Available is today's Amazon figure (FBA + inbound receiving + seller-fulfilled − reserved), same as the Inventory page. The quarter in progress has its own (QTD) tab with the current month to date. Website table: evolisproducts.com orders (refunded, cancelled and voided excluded), every SKU sold including bundles and kits; the navy row adds Amazon + Website.</div>
       </div>
     </div>
 
@@ -15420,6 +15430,7 @@ window.getAmazonMonthlySales = function () {
     const csvOf = k => fetch(ovCsvUrl(cfgOf(k).fileId || '', cfgOf(k).gid || '')).then(r => r.ok ? r.text() : '').catch(() => '');
     const [masterCsv, syncCsv, histCsv] = await Promise.all([csvOf('SHEET_MASTER_SKU_LIST'), csvOf('SHEET_ORDERS'), csvOf('SHEET_ORDERS_HISTORICAL')]);
     const products = [];
+    const skuNames = {}; // every évolis SKU → Product Short Name (Website table names)
     const g = parseCsvFull(masterCsv);
     if (g.length >= 2) {
       const hdr = g[0].map(h => String(h || '').trim().toLowerCase());
@@ -15429,6 +15440,7 @@ window.getAmazonMonthlySales = function () {
       const seen = new Set();
       g.slice(1).forEach(r => {
         const v = i => i >= 0 ? String(r[i] || '').trim() : '';
+        if (v(cB).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === 'evolis' && v(cK) && !skuNames[v(cK).toUpperCase()]) skuNames[v(cK).toUpperCase()] = v(cN);
         if (v(cB).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() !== 'evolis' || v(cS).toUpperCase() !== 'LIVE' || v(cT).toUpperCase() !== 'CATALOG') return;
         if (cC >= 0 && v(cC) && !v(cC).toLowerCase().includes('amazon')) return;
         const asin = v(cA).toUpperCase();
@@ -15464,7 +15476,7 @@ window.getAmazonMonthlySales = function () {
     const syncCovers = ym => !!syncStart && `${ym}-01` >= syncStart;
     add(sync, ym => syncCovers(ym));
     add(hist, ym => !syncCovers(ym));
-    return { products, byAsinMonth, monthTotal, monthUnits, syncStart, OTHER_KEY };
+    return { products, byAsinMonth, monthTotal, monthUnits, syncStart, OTHER_KEY, skuNames };
   })().catch(err => { window._amzMonthlySalesPromise = null; throw err; });
   return window._amzMonthlySalesPromise;
 };
@@ -15514,12 +15526,15 @@ window.initProjections = function () {
       // lines on the Organic Sales / Ad Sales views.
       const GOALS_COL_ORGANIC_GOAL = 19, GOALS_COL_ADS_GOAL = 29;
       const goalByMonth = { organic: {}, ad: {} };
-      const [sales, goalsCsvP, advCsvP, invCsv] = await Promise.all([
+      const [sales, goalsCsvP, advCsvP, invCsv, webCsvP] = await Promise.all([
         window.getAmazonMonthlySales(),
         fetch(ovCsvUrl(GOALS_FILE, GOALS_GID)).then(r => r.ok ? r.text() : '').catch(() => ''),
         csvOf('SHEET_ADVERTISING'), csvOf('SHEET_PRODUCT_INVENTORY'),
+        // Website orders (évolis Shopify sync) — for the Website table in Sales by Quarter
+        fetch(ovCsvUrl('1Wyc43am0EIk2OArL2EU8fP-EyHkhz-9-S5tcY3E60zw', '597852778')).then(r => r.ok ? r.text() : '').catch(() => ''),
       ]);
       const { products, byAsinMonth, monthTotal, syncStart, OTHER_KEY } = sales;
+      const skuNames = sales.skuNames || {};
       const now = new Date();
       const lastFull = new Date(now.getFullYear(), now.getMonth() - 1, 1);
       const ymOf = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
@@ -15699,6 +15714,29 @@ window.initProjections = function () {
         availByAsin[asin] = (availByAsin[asin] || 0) + a;
       });
 
+      // ADDED 2026-12-16 per Jaclyn — Website (evolisproducts.com) table under
+      // the Amazon one. Same order rules as the Website Sales tab: refunded /
+      // cancelled / voided orders excluded; Units = quantity_ordered, Sales $ =
+      // item_price (the line total). Every SKU sold is listed by name,
+      // bundles and kits included.
+      const webBySkuMonth = {};
+      let webFirstYm = '';
+      parseCsvToRows(webCsvP).forEach(r => {
+        const b = (r.brand || '').trim().toLowerCase();
+        if (b && b !== 'evolis' && !b.endsWith('volis')) return;
+        const fs = (r.financial_status || '').trim().toLowerCase(), st = (r.status || '').trim().toLowerCase();
+        if (fs === 'refunded' || fs === 'voided' || st === 'cancelled' || st === 'canceled') return;
+        const d = String(r.date || '').trim().substring(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+        const ym = d.substring(0, 7), sku = (r.sku || '').trim().toUpperCase();
+        if (!sku) return;
+        if (!webFirstYm || ym < webFirstYm) webFirstYm = ym;
+        const m = webBySkuMonth[ym] = webBySkuMonth[ym] || {};
+        const v = m[sku] = m[sku] || { units: 0, sales: 0 };
+        v.units += parseInt(r.quantity_ordered, 10) || 0;
+        v.sales += parseFloat(String(r.item_price || '').replace(/[$,]/g, '')) || 0;
+      });
+
       // Completed quarters fully covered by order data.
       const dataMonths = Object.keys(byAsinMonth).sort();
       const firstDataMonth = dataMonths[0];
@@ -15712,17 +15750,35 @@ window.initProjections = function () {
         quarters.unshift({ label: `Q${qi + 1} ${qy}`, months: ms });
         qi--; if (qi < 0) { qi = 3; qy--; }
       }
+      // ADDED 2026-12-16 per Jaclyn — the quarter in progress as its own tab
+      // (quarter to date), so its numbers can feed next quarter's
+      // projections before the quarter closes. The current month is month
+      // to date and is labeled "MTD"; completed months are final.
+      {
+        const cy = now.getFullYear(), cqi = Math.floor(now.getMonth() / 3);
+        const ms = [0, 1, 2].map(k => `${cy}-${String(cqi * 3 + k + 1).padStart(2, '0')}`);
+        const curYm = `${cy}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        if (firstDataMonth && ms[0] >= firstDataMonth && !quarters.some(q => q.months[0] === ms[0])) {
+          quarters.push({ label: `Q${cqi + 1} ${cy}`, months: ms.filter(ym => ym <= curYm), allMonths: ms, partialYm: curYm, qtd: true });
+        }
+      }
       const pills = document.getElementById('proj-quarter-pills');
       const fmtMoney = v => '$' + (v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const rowsDef = products.map(p => ({ key: p.asin, sku: p.sku, name: p.name, avail: availByAsin[p.asin], }))
         .concat([{ key: OTHER_KEY, sku: '—', name: 'Other (bundles, retired & non-catalog ASINs)', avail: null, other: true }]);
       function renderQuarter(idx) {
         const q = quarters[idx];
-        if (pills) pills.innerHTML = quarters.map((qq, i) => `<button class="period-pill${i === idx ? ' active' : ''}" onclick="window._projSelectQuarter(${i})">${esc(qq.label)}</button>`).join('');
-        const mLabel = ym => MONTHS[parseInt(ym.substring(5, 7), 10) - 1];
+        if (pills) pills.innerHTML = quarters.map((qq, i) => `<button class="period-pill${i === idx ? ' active' : ''}" onclick="window._projSelectQuarter(${i})">${esc(qq.label)}${qq.qtd ? ' <span style="font-weight:400;opacity:.75;">(QTD)</span>' : ''}</button>`).join('');
+        const mLabel = ym => MONTHS[parseInt(ym.substring(5, 7), 10) - 1] + (q.qtd && ym === q.partialYm ? ' (MTD)' : '');
+        const qName = `Q${q.label.substring(1, 2)}` + (q.qtd ? ' to Date' : '');
         document.getElementById('proj-quarter-thead').innerHTML = '<tr><th>SKU</th><th>Product</th><th>Inventory Available</th>' +
           q.months.map(ym => `<th>${mLabel(ym)} Units</th><th>${mLabel(ym)} Sales $</th>`).join('') +
-          `<th>Q${q.label.substring(1, 2)} Units</th><th>Q${q.label.substring(1, 2)} Sales $</th></tr>`;
+          `<th>${qName} Units</th><th>${qName} Sales $</th></tr>`;
+        const qtdNote = document.getElementById('proj-quarter-qtd-note');
+        if (qtdNote) {
+          qtdNote.style.display = q.qtd ? '' : 'none';
+          if (q.qtd) qtdNote.textContent = `${q.label} is still in progress: ${MONTHS[parseInt(q.partialYm.substring(5, 7), 10) - 1]} is month to date (orders synced so far, pending excluded), so these totals will keep growing until the quarter closes.`;
+        }
         const totals = { avail: 0, months: q.months.map(() => ({ units: 0, sales: 0 })), units: 0, sales: 0 };
         const rowsHtml = rowsDef.map(p => {
           if (p.avail != null) totals.avail += p.avail;
@@ -15739,6 +15795,43 @@ window.initProjections = function () {
         }).join('');
         const totalRow = `<tr style="background:var(--bg2);font-weight:700;"><td colspan="2">Total</td><td>${totals.avail.toLocaleString()}</td>${totals.months.map(m => `<td>${m.units.toLocaleString()}</td><td>${fmtMoney(m.sales)}</td>`).join('')}<td>${totals.units.toLocaleString()}</td><td>${fmtMoney(totals.sales)}</td></tr>`;
         tbody.innerHTML = rowsHtml ? rowsHtml + totalRow : '<tr><td style="color:var(--muted);">No products found.</td></tr>';
+
+        // ── Website table ──
+        const wHead = document.getElementById('proj-quarter-web-thead'), wBody = document.getElementById('proj-quarter-web-tbody');
+        if (wHead && wBody) {
+          wHead.innerHTML = '<tr><th>SKU</th><th>Product</th>' +
+            q.months.map(ym => `<th>${mLabel(ym)} Units</th><th>${mLabel(ym)} Sales $</th>`).join('') +
+            `<th>${qName} Units</th><th>${qName} Sales $</th></tr>`;
+          const soldSkus = new Set();
+          q.months.forEach(ym => Object.keys(webBySkuMonth[ym] || {}).forEach(k => soldSkus.add(k)));
+          const rosterSkus = products.map(p => (p.sku || '').toUpperCase()).filter(Boolean);
+          const extra = Array.from(soldSkus).filter(k => !rosterSkus.includes(k)).sort();
+          const wt = { months: q.months.map(() => ({ units: 0, sales: 0 })), units: 0, sales: 0 };
+          const wRows = rosterSkus.concat(extra).map(sku => {
+            let qu = 0, qs = 0;
+            const cells = q.months.map((ym, i) => {
+              const v = (webBySkuMonth[ym] && webBySkuMonth[ym][sku]) || { units: 0, sales: 0 };
+              qu += v.units; qs += v.sales;
+              wt.months[i].units += v.units; wt.months[i].sales += v.sales;
+              return `<td>${v.units.toLocaleString()}</td><td>${fmtMoney(v.sales)}</td>`;
+            }).join('');
+            wt.units += qu; wt.sales += qs;
+            if (extra.includes(sku) && !qu && !qs) return '';
+            const name = skuNames[sku] || (products.find(p => (p.sku || '').toUpperCase() === sku) || {}).name || sku;
+            return `<tr><td style="font-family:var(--mono);">${esc(sku)}</td><td>${esc(String(name).trim())}</td>${cells}<td><strong>${qu.toLocaleString()}</strong></td><td><strong>${fmtMoney(qs)}</strong></td></tr>`;
+          }).join('');
+          const wTotal = `<tr style="background:var(--bg2);font-weight:700;"><td colspan="2">Total</td>${wt.months.map(m => `<td>${m.units.toLocaleString()}</td><td>${fmtMoney(m.sales)}</td>`).join('')}<td>${wt.units.toLocaleString()}</td><td>${fmtMoney(wt.sales)}</td></tr>`;
+          const allTotal = `<tr style="background:var(--navy);color:#fff;font-weight:700;"><td colspan="2">Amazon + Website</td>${wt.months.map((m, i) => `<td>${(m.units + totals.months[i].units).toLocaleString()}</td><td>${fmtMoney(m.sales + totals.months[i].sales)}</td>`).join('')}<td>${(wt.units + totals.units).toLocaleString()}</td><td>${fmtMoney(wt.sales + totals.sales)}</td></tr>`;
+          wBody.innerHTML = wRows + wTotal + allTotal;
+          const wNote = document.getElementById('proj-quarter-web-note');
+          if (wNote) {
+            const missing = webFirstYm ? q.months.filter(ym => ym < webFirstYm) : q.months;
+            wNote.textContent = missing.length
+              ? `Website order data starts ${webFirstYm ? MONTHS[parseInt(webFirstYm.substring(5, 7), 10) - 1] + ' ' + webFirstYm.substring(0, 4) : '— none found'}, so ${missing.map(ym => MONTHS[parseInt(ym.substring(5, 7), 10) - 1]).join(', ')} show 0 here.`
+              : '';
+            wNote.style.display = missing.length ? '' : 'none';
+          }
+        }
       }
       window._projSelectQuarter = renderQuarter;
       if (!quarters.length) {
