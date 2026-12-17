@@ -15,7 +15,7 @@
  * The token only unlocks this one creative. See _creative-email.js.
  */
 const { ensureTab, appendRows, readRows, getSheetsToken } = require('./config/_sheets_client');
-const { SHEET_ADS_DETAIL } = require('./cron/_ads-detail-common');
+const SHEET_ADS_DETAIL = process.env.SHEET_ADS_DETAIL || '1IqWkD-bmRktYLmOTBZyW3MWF0Ujo9754eRbHMLpb23c'; // Newderm - Amazon Ads Detail Cache
 const {
   SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, STATUS_LIVE, brandLabel, creativeTab, tokenOk, latestById,
 } = require('./_creative-email');

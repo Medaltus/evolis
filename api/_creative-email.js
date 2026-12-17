@@ -7,7 +7,7 @@
  * know which campaign it runs in or when it went live (and Amazon's ad
  * reports don't say which image/video ran). So when a NEW creative is
  * saved, the ads manager gets an email with one button that opens a
- * one-screen page (public/reports/creative-link.html) asking: which
+ * one-screen page (creative-link.html, at LINK_PAGE_PATH) asking: which
  * campaign, where it runs, when it went live — or "Not running yet".
  * If he answers "Not running yet", cron/creative-link-reminder.js sends
  * ONE follow-up 7 days later.
@@ -22,6 +22,14 @@
  * or CRON_SECRET, optional PUBLIC_BASE_URL.
  */
 const crypto = require('crypto');
+
+// ── Per-dashboard settings (the only lines that differ between repos) ──
+// Brands this dashboard serves: its creative tracker tab(s), and the only
+// tabs its reminder cron looks at (the creative sheet is shared by brands).
+const CREATIVE_BRANDS = ['evolis'];
+// Dashboard address and where the one-screen page is served on it.
+const BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://evolis.medaltus.com').replace(/\/+$/, '');
+const LINK_PAGE_PATH = '/reports/creative-link.html';
 
 // Who the ads loop emails — set ONLY here, on the évolis project, for every
 // brand dashboard (other dashboards send through /api/creative-notify).
@@ -38,7 +46,6 @@ const CREATIVE_EMAIL_RELAY = '';
 
 const FROM_EMAIL = process.env.FROM_EMAIL || 'reports@medaltus.com';
 const REPLY_TO = 'reports@medaltus.com';
-const BASE_URL = (process.env.PUBLIC_BASE_URL || 'https://evolis.medaltus.com').replace(/\/+$/, '');
 
 // Creative tracker storage (one tab per brand).
 const SHEET_CREATIVE_TRACKER = process.env.SHEET_CREATIVE_TRACKER || '1-etP1gUDYWLZMEl6K3LeT2qkZX_v9GqGeC4cIveMVSs';
@@ -48,11 +55,12 @@ const CREATIVE_HEADERS = ['id', 'brand', 'creative_name', 'format', 'product', '
 const STATUS_DELIVERED = 'Delivered · not in ads yet';
 const STATUS_LIVE = 'Live in ads';
 
-const BRAND_LABEL = { evolis: 'évolis', highonlove: 'High On Love' };
+const BRAND_LABEL = { evolis: 'évolis', 'high-on-love': 'High On Love', 'just-bjorn': 'Just Bjorn', skinuva: 'Skinuva' };
 const brandLabel = b => BRAND_LABEL[b] || b;
 
 function secret() {
-  const s = process.env.CREATIVE_LINK_SECRET || process.env.CRON_SECRET;
+  // GOOGLE_PRIVATE_KEY is a last resort for dashboards without CRON_SECRET (it's always set, and secret).
+  const s = process.env.CREATIVE_LINK_SECRET || process.env.CRON_SECRET || process.env.GOOGLE_PRIVATE_KEY;
   if (!s) throw new Error('CREATIVE_LINK_SECRET / CRON_SECRET is not set');
   return s;
 }
@@ -69,7 +77,7 @@ function tokenOk(brand, id, t, test) {
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
 function linkUrl(brand, id, test) {
-  return `${BASE_URL}/reports/creative-link.html?brand=${encodeURIComponent(brand)}&id=${encodeURIComponent(id)}${test ? '&test=1' : ''}&t=${linkToken(brand, id, test)}`;
+  return `${BASE_URL}${LINK_PAGE_PATH}?brand=${encodeURIComponent(brand)}&id=${encodeURIComponent(id)}${test ? '&test=1' : ''}&t=${linkToken(brand, id, test)}`;
 }
 
 // Newest row per id (append-only storage).
@@ -150,6 +158,6 @@ async function deliverCreativeEmail(c, { reminder = false, test = false, url, br
 }
 
 module.exports = {
-  CREATIVE_ADS_TO, CREATIVE_ADS_CC, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, STATUS_LIVE,
+  CREATIVE_BRANDS, CREATIVE_ADS_TO, CREATIVE_ADS_CC, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, STATUS_LIVE,
   brandLabel, creativeTab, linkToken, tokenOk, linkUrl, latestById, sendCreativeEmail, deliverCreativeEmail, emailHtml,
 };

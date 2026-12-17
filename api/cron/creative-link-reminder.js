@@ -10,26 +10,29 @@
  * already reminded, is skipped. See api/_creative-email.js.
  */
 const { ensureTab, appendRows, readRows, getSheetsToken } = require('../config/_sheets_client');
-const brands = require('../config/brands');
-const { sendCronFailureAlert } = require('../_alerts');
 const {
-  SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_LIVE, latestById, sendCreativeEmail,
+  CREATIVE_BRANDS, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_LIVE, latestById, sendCreativeEmail,
 } = require('../_creative-email');
+// Dashboards without the shared alert helper just log failures.
+let sendCronFailureAlert;
+try { ({ sendCronFailureAlert } = require('../_alerts')); } catch (_) { sendCronFailureAlert = async (src, msg) => console.error(`[${src}] ${msg}`); }
 
 const CRON = 'creative-link-reminder';
 const clean = v => (v == null ? '' : String(v).slice(0, 2000));
 
 module.exports = async function handler(req, res) {
-  if (req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
+  // CRON_SECRET where the project has one; otherwise Vercel's own cron caller.
+  const okAuth = process.env.CRON_SECRET
+    ? req.headers.authorization === `Bearer ${process.env.CRON_SECRET}`
+    : /^vercel-cron\//.test(String(req.headers['user-agent'] || ''));
+  if (!okAuth) return res.status(401).json({ error: 'Unauthorized' });
   const days = Number.isFinite(+req.query.days) && req.query.days !== '' ? +req.query.days : 7;
   const dryRun = req.query.dryRun === '1' || req.query.dryRun === 'true';
   const cutoff = new Date(Date.now() - days * 864e5).toISOString();
   const sent = [], skipped = [], errors = [];
 
   try {
-    const tabs = [...new Set(brands.filter(b => b.active).map(b => String(b.tabName || b.id).toLowerCase()))];
+    const tabs = CREATIVE_BRANDS; // only this dashboard's brand(s): the creative sheet is shared
     for (const tab of tabs) {
       const rows = await readRows(SHEET_CREATIVE_TRACKER, tab).catch(() => null);
       if (!rows || !rows.length) continue; // no creative tab for this brand yet
