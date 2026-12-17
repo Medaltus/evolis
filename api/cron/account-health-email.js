@@ -69,7 +69,27 @@ const MANUAL_DONE = /resolved|reinstated|closed/i;
 //  2. an "at risk" notice with no deactivation after it drops off AT_RISK_DAYS after it arrived;
 //  3. a manual_entries row marked Resolved / Reinstated closes the captured notices for its ASIN —
 //     unless Amazon sends a newer email with an action (deactivation, warning…) about that ASIN.
+//  4. (ADDED 2026-12-17 per Jaclyn) Amazon's own open COUNT for the issue's category on that account
+//     (Account Health report → metrics_detail defects_count) is 0 → the issue is cleared on Amazon's
+//     Account Health page, so it drops off with a one-time "✓ Cleared" line. If the count is above 0 but
+//     lower than the issues listed, each gets a note "Amazon's page shows N open". Amazon only gives
+//     counts per category (never ASINs), so this works per category per account. Issues still in an
+//     "at risk / action required" window (rule 2) are left alone — a pending deadline isn't a count yet.
+//  5. Geographic sales restrictions ("no action needed") show in the email they arrive in, then drop.
+//  6. Amazon's latest reply says the listing has no restrictions / is active → resolved.
 const AT_RISK_DAYS = 30;
+// Issue type / reason → the Account Health report categories that count it (rule 4).
+const COUNT_CATEGORIES = [
+  [/restricted product/i, ['restrictedProductPolicyViolations']],
+  [/intellectual property|ip complaint|trademark complaint|infring|counterfeit/i, ['receivedIntellectualPropertyComplaints', 'suspectedIntellectualPropertyViolations']],
+  [/authenticity/i, ['productAuthenticityCustomerComplaints']],
+  [/product safety|compliance doc|food/i, ['productSafetyCustomerComplaints', 'foodAndProductSafetyIssues', 'documentRequests']],
+  [/review/i, ['customerProductReviewsPolicyViolations']],
+  [/attribute misuse|listing policy|detail page/i, ['listingPolicyViolations']],
+  [/pricing/i, ['otherPolicyViolations']],
+];
+const GEO_INFO = /geographic sales restriction/i;
+const NO_RESTRICTION = /no restrictions on the listings|following listings are active/i;
 // "deactivated", not "deactivation" — "At risk of deactivation" is NOT a deactivation (FIXED 2026-11-18).
 const DEACTIVATED = /deactivated|removed|suppressed|blocked|restricted in some|appeal rejected|detail page changed/i;
 const AT_RISK = /at risk|action required|warning/i;
@@ -128,7 +148,7 @@ module.exports = async (req, res) => {
     const inactiveNow = latestScan(inactive);
     const [live, resolvedShown] = await Promise.all([loadLiveStatus().catch(() => new Map()), read(RESOLVED_LOG)]);
     const notices = buildNotices(noticeRows, master, today, since, manualRows,
-      { live, inactiveAsins: new Set(inactiveNow.map(r => String(r[5] || '').toUpperCase())), shown: new Set(resolvedShown.map(r => r[0])) });
+      { live, inactiveAsins: new Set(inactiveNow.map(r => String(r[5] || '').toUpperCase())), shown: new Set(resolvedShown.map(r => r[0])), counts: categoryCounts(metrics) });
 
     // Latest snapshot per account
     const latestDate = (rows, acc, mkt) => rows.filter(r => r[1] === acc && r[2] === mkt).map(r => r[0]).sort().pop();
@@ -283,7 +303,7 @@ function buildHtml({ today, monday, cards, todays, inactiveLatest = [], defectsL
       ${section('Needs attention', '#C0392B', attentionHtml)}
       ${section('Policy issues', '#C0392B', noticesHtml(notices.open.filter(o => groupOf(o) === 'policy'), today, th, td, 'No open restricted-product, product safety / compliance, geographic restriction or IP complaint issues.', (notices.resolved || []).filter(o => groupOf(o) === 'policy')))}
       ${section('Other notices', '#001F60', noticesHtml(notices.open.filter(o => groupOf(o) === 'other'), today, th, td, 'No other open Amazon notices.', (notices.resolved || []).filter(o => groupOf(o) === 'other')))}
-      ${section('Brand Registry', '#001F60', noticesHtml(notices.open.filter(o => groupOf(o) === 'brand'), today, th, td, 'No open Brand Registry notices.', (notices.resolved || []).filter(o => groupOf(o) === 'brand')) + `<div style="font-size:11px;color:#9ba8c0;margin-top:8px;">Policy issues, other notices and Brand Registry come from Amazon's emails to cs@onlineskincaresales.com (last ${NOTICE_OPEN_DAYS} days) plus items copied from the Account Health page into the manual_entries tab. An emailed issue drops off when Amazon's latest email for it is a reinstatement; a manual entry drops off when its status is Resolved or Reinstated.</div>`)}
+      ${section('Brand Registry', '#001F60', noticesHtml(notices.open.filter(o => groupOf(o) === 'brand'), today, th, td, 'No open Brand Registry notices.', (notices.resolved || []).filter(o => groupOf(o) === 'brand')) + `<div style="font-size:11px;color:#9ba8c0;margin-top:8px;">Policy issues, other notices and Brand Registry come from Amazon's emails to cs@onlineskincaresales.com (last ${NOTICE_OPEN_DAYS} days) plus items copied from the Account Health page into the manual_entries tab. An issue drops off when Amazon's latest email for it is a reinstatement, when the listing is buyable again, when Amazon's Account Health page shows 0 open in its category for that account, or when its manual entry is marked Resolved. Geographic restriction notices (no action needed) show once.</div>`)}
       ${section('Inactive listings', '#001F60', inactiveHtml)}
       ${section('Seller Support cases', '#001F60', casesHtml(notices.cases, today, th, td))}
       ${section('New negative seller feedback', '#001F60', feedbackHtml)}
@@ -331,7 +351,8 @@ function buildNotices(rows, master, today, since, manualRows = [], ctx = { live:
     const m = /^B0[A-Z0-9]{8}$/.test(k) ? asinInfo(k) : null;
     open.push({ key: k, isAsin: /^B0[A-Z0-9]{8}$/.test(k), sku: m ? m.sku : '', brand: m ? m.brand : '', product: m ? m.name : '', type: last[3], action: last[4],
       history: steps.slice(-4).join(' → '), ids: [...new Set(list.map(r => r[16]).filter(Boolean))].join(', '), summary: niceSummary(last), lastWhen: last[0], isNew: list.some(r => r[0] > since),
-      lastActionWhen: lastAct[4] ? lastAct[0] : '', lastActionText: lastAct[4] || '' });
+      lastActionWhen: lastAct[4] ? lastAct[0] : '', lastActionText: lastAct[4] || '', lastSummaryText: String(last[13] || last[8] || ''),
+      acct: /high\s*on\s*love/i.test(String(last[1] || '')) ? 'High On Love' : 'NewDerm', mkt: String(last[2] || 'US').trim() || 'US' });
   }
   // Manual entries from the Account Health page: merged into the same ASIN's row, or added as their own.
   for (const r of manualRows) {
@@ -352,7 +373,37 @@ function buildNotices(rows, master, today, since, manualRows = [], ctx = { live:
     const m = /^B0[A-Z0-9]{8}$/.test(asin) ? asinInfo(asin) : null;
     open.push({ key: asin || manual.reason, isAsin: /^B0[A-Z0-9]{8}$/.test(asin), sku: String(r[3] || '').trim() || (m ? m.sku : ''), brand: m ? m.brand : '',
       product: String(r[4] || '').trim() || (m ? m.name : ''), type: manual.reason || 'Account Health item', action: manual.action,
-      history: '', ids: '', summary: '', lastWhen: when || '', isNew: false, manual });
+      history: '', ids: '', summary: '', lastWhen: when || '', isNew: false, manual, acct: 'NewDerm', mkt: 'US' });
+  }
+  // Rules 4–6 (ADDED 2026-12-17) — see the notes at the top.
+  const pendingAtRisk = o => !o.manual && AT_RISK.test(o.lastActionText || '') && !DEACTIVATED.test(o.lastActionText || '');
+  for (let i = open.length - 1; i >= 0; i--) {
+    const o = open[i];
+    if (GEO_INFO.test(o.type) && !o.isNew && !(o.manual && !MANUAL_DONE.test(o.manual.status) && DEACTIVATED.test(o.manual.action))) { open.splice(i, 1); continue; } // rule 5
+    if (!pendingAtRisk(o) && NO_RESTRICTION.test(o.lastSummaryText || '') && !o.manual) { // rule 6
+      resolved.push({ key: o.key, why: "Amazon's latest reply says the listing has no restrictions", type: o.type, lastWhen: o.lastWhen, logKey: `${o.key}|norestr|${o.lastWhen}` });
+      open.splice(i, 1);
+    }
+  }
+  const catOf = o => { const t = `${o.type} ${o.manual ? o.manual.reason : ''}`; const hit = COUNT_CATEGORIES.find(([re]) => re.test(t)); return hit ? hit[1] : null; };
+  const buckets = new Map(); // account|mkt|categories → issues
+  open.forEach(o => { const c = catOf(o); if (!c || pendingAtRisk(o)) return; const k = `${o.acct}|${o.mkt}|${c.join(',')}`; if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push(o); });
+  for (const [k, list] of buckets) {
+    const [acct, mkt, cats] = k.split('|');
+    const acc = (ctx.counts || new Map()).get(`${acct}|${mkt}`);
+    if (!acc) continue; // no Account Health data for that account — leave as is
+    const vals = cats.split(',').map(c => acc.counts[c]).filter(v => v !== undefined);
+    if (!vals.length) continue;
+    const amazonOpen = vals.reduce((a, b) => a + b, 0);
+    if (amazonOpen === 0) { // rule 4: cleared on Amazon's page
+      list.forEach(o => {
+        resolved.push({ key: o.key, why: `Cleared on Amazon's Account Health page (${acct} ${mkt} shows 0 open${o.manual ? '; you can mark the manual entry Resolved' : ''})`,
+          type: o.type, lastWhen: o.lastWhen, logKey: `${o.key}|count0|${o.lastWhen}`, manual: !!o.manual });
+        open.splice(open.indexOf(o), 1);
+      });
+    } else if (amazonOpen < list.length) {
+      list.forEach(o => { o.countNote = `Amazon's Account Health page shows ${amazonOpen} open in this category for ${acct} ${mkt} (as of ${fmtShort(acc.date)}) — ${list.length} listed here`; });
+    }
   }
   // Rule 1 (captured and manual alike): a deactivated / removed / suppressed listing that is
   // BUYABLE in today's Products Cache and not in today's inactive scan → resolved.
@@ -413,6 +464,19 @@ function looseDate(v) {
   if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
   const d = new Date(s); return isNaN(d) ? s : d.toISOString().slice(0, 10);
 }
+// Latest Account Health category counts per account: Map "NewDerm|US" → { date, counts: { metric: n } }.
+function categoryCounts(metrics) {
+  const latest = {};
+  metrics.forEach(r => { const k = `${r[1]}|${r[2]}`; if (r[0] && (!latest[k] || r[0] > latest[k])) latest[k] = r[0]; });
+  const out = new Map();
+  metrics.forEach(r => {
+    const k = `${r[1]}|${r[2]}`;
+    if (r[0] !== latest[k] || r[8] === '' || r[8] == null || !Number.isFinite(+r[8])) return;
+    if (!out.has(k)) out.set(k, { date: r[0], counts: {} });
+    out.get(k).counts[r[3]] = +r[8];
+  });
+  return out;
+}
 const splitList = v => String(v || '').split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
 const cleanSubject = s => String(s || '').replace(/^((RE|FW|FWD):\s*)+/i, '').replace(/\[CASE \d+\]\s*/i, '').replace(/\[Case ID:\s*\d+\]\s*/i, '').trim();
 function fmtShort(stamp) { const d = String(stamp).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(d) ? fmtDay(d, true) : stamp; }
@@ -439,7 +503,7 @@ function noticesHtml(items, today, th, td, emptyText, resolvedItems = []) {
       ${n.open.map(o => `<tr style="background:#fff;">
         <td style="${td}">${o.isAsin ? `<b>${esc(o.sku || o.key)}</b> <span style="font-size:10px;color:#9ba8c0;">${esc(o.key)}</span>${o.brand || o.product ? `<div style="font-size:11px;color:#6B7BA2;">${esc([o.brand, o.product].filter(Boolean).join(' · '))}</div>` : ''}` : `<b>${esc(o.key)}</b>`}</td>
         <td style="${td}"><b>${esc(o.type)}</b>${o.action ? `<div style="font-size:11px;color:#C0392B;">${esc(o.action)}</div>` : ''}${o.manual ? `<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 7px;border-radius:999px;background:#E8ECF7;color:#001F60;font-size:10px;font-weight:700;">Account Health page</span> <span style="font-size:11px;color:#7A5B00;font-weight:700;">${esc(o.manual.status)}</span></div>` : ''}</td>
-        <td style="${td}font-size:11px;color:#3a4a6b;">${esc(o.history)}${o.manual ? `<div style="${o.history ? 'margin-top:3px;' : ''}">${esc([o.manual.reason && o.manual.reason !== o.type ? o.manual.reason : '', o.manual.date ? 'flagged ' + fmtShort(o.manual.date) : '', o.manual.action, o.manual.atRisk ? 'at-risk sales ' + o.manual.atRisk : ''].filter(Boolean).join(' · '))}</div>${o.manual.next || o.manual.notes ? `<div style="color:#6B7BA2;margin-top:2px;">${esc([o.manual.next ? 'Next: ' + o.manual.next : '', o.manual.notes].filter(Boolean).join(' · '))}</div>` : ''}` : ''}<div style="font-size:11px;color:#6B7BA2;margin-top:3px;">${esc(String(o.summary || '').slice(0, 260))}</div></td>
+        <td style="${td}font-size:11px;color:#3a4a6b;">${esc(o.history)}${o.manual ? `<div style="${o.history ? 'margin-top:3px;' : ''}">${esc([o.manual.reason && o.manual.reason !== o.type ? o.manual.reason : '', o.manual.date ? 'flagged ' + fmtShort(o.manual.date) : '', o.manual.action, o.manual.atRisk ? 'at-risk sales ' + o.manual.atRisk : ''].filter(Boolean).join(' · '))}</div>${o.manual.next || o.manual.notes ? `<div style="color:#6B7BA2;margin-top:2px;">${esc([o.manual.next ? 'Next: ' + o.manual.next : '', o.manual.notes].filter(Boolean).join(' · '))}</div>` : ''}` : ''}<div style="font-size:11px;color:#6B7BA2;margin-top:3px;">${esc(String(o.summary || '').slice(0, 260))}</div>${o.countNote ? `<div style="font-size:11px;color:#7A5B00;font-weight:700;margin-top:3px;">${esc(o.countNote)}</div>` : ''}</td>
         <td style="${td}font-size:11px;color:#6B7BA2;white-space:nowrap;">${esc(o.ids || '')}</td></tr>`).join('')}</table>`
     : `<div style="font-size:12px;color:#1A7F5A;">${emptyText}</div>`;
   return resolvedLines(resolvedItems) + newBlock + openBlock;
