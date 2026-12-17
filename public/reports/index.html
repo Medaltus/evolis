@@ -27456,7 +27456,7 @@ window.addEventListener('load', async () => {
         ${media}
         <div class="cr-body">
           <div class="cr-badges"><span class="cr-type cr-type-${g.type}">${escH(typeName)}</span>${stateChip(g)}</div>
-          ${headline ? `<div class="cr-k" style="margin-bottom:-6px;">Ad headline shoppers see</div>` : ''}
+          ${headline ? `<div class="cr-k" style="margin-bottom:-6px;">Ad headline shoppers see</div>` : `<div class="cr-k" style="margin-bottom:-6px;">Ad headline shoppers see: <span style="text-transform:none;letter-spacing:0;font-weight:600;">none on this ad</span></div>`}
           <div class="cr-title">${headline ? '“' + escH(title) + '”' : escH(title)}</div>
           ${g.headlines.size > 1 ? `<div class="cr-meta">Also running with: ${[...g.headlines].slice(1).map(h => '“' + escH(h) + '”').join(', ')}</div>` : ''}
           <div class="cr-meta">${fileLine ? escH(fileLine) + ' · ' : ''}${since ? 'since ' + nice(since) : ''}</div>
