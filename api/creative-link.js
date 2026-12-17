@@ -17,15 +17,15 @@
 const { ensureTab, appendRows, readRows, getSheetsToken } = require('./config/_sheets_client');
 const { SHEET_ADS_DETAIL } = require('./cron/_ads-detail-common');
 const {
-  SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, STATUS_LIVE, brandLabel, tokenOk, latestById,
+  SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, STATUS_LIVE, brandLabel, creativeTab, tokenOk, latestById,
 } = require('./_creative-email');
 
 const AD_TYPES = { sbv: 'Sponsored Brands video', sb: 'Sponsored Brands', sd: 'Sponsored Display', sp: 'Sponsored Products' };
 const STOP = new Set(['the', 'and', 'for', 'with', 'oz', 'ml', 'pack', 'set', 'kit', 'new', 'mini', 'size', 'travel']);
 const clean = v => (v == null ? '' : String(v).replace(/\r\n/g, '\n').slice(0, 2000));
 
-async function loadCreative(brand, id) {
-  const rows = await readRows(SHEET_CREATIVE_TRACKER, brand).catch(() => []);
+async function loadCreative(brand, id, test) {
+  const rows = await readRows(SHEET_CREATIVE_TRACKER, creativeTab(brand, test)).catch(() => []);
   return latestById(rows)[id] || null;
 }
 
@@ -65,17 +65,18 @@ module.exports = async function handler(req, res) {
   const src = req.method === 'POST' ? (req.body || {}) : req.query;
   const brand = String(src.brand || '').trim().toLowerCase();
   const id = String(src.id || '').trim();
+  const test = src.test === '1' || src.test === 1 || src.test === true;
   try {
-    if (!/^[a-z0-9 _-]{1,60}$/.test(brand) || !id || !tokenOk(brand, id, src.t)) {
+    if (!/^[a-z0-9 _-]{1,60}$/.test(brand) || !id || !tokenOk(brand, id, src.t, test)) {
       return res.status(403).json({ error: 'This link isn’t valid.' });
     }
-    const creative = await loadCreative(brand, id);
+    const creative = await loadCreative(brand, id, test);
     if (!creative) return res.status(404).json({ error: 'We couldn’t find this creative. It may have been removed.' });
 
     if (req.method === 'GET') {
       const campaigns = await campaignsFor(brand, creative);
       return res.status(200).json({
-        ok: true, brand, brand_label: brandLabel(brand), ad_types: AD_TYPES,
+        ok: true, brand, test, brand_label: brandLabel(brand), ad_types: AD_TYPES,
         creative: {
           creative_name: creative.creative_name, format: creative.format, product: creative.product, made_by: creative.made_by,
           delivered_date: creative.delivered_date, file_link: creative.file_link, what_it_tests: creative.what_it_tests,
@@ -98,9 +99,10 @@ module.exports = async function handler(req, res) {
     } else {
       row.status = STATUS_DELIVERED; // reminder_sent_at carries over: only ever ONE follow-up per creative
     }
-    await ensureTab(SHEET_CREATIVE_TRACKER, brand, CREATIVE_HEADERS);
+    const tab = creativeTab(brand, test);
+    await ensureTab(SHEET_CREATIVE_TRACKER, tab, CREATIVE_HEADERS);
     const token = await getSheetsToken(SHEET_CREATIVE_TRACKER);
-    await appendRows(SHEET_CREATIVE_TRACKER, brand, [CREATIVE_HEADERS.map(h => clean(row[h]))], token);
+    await appendRows(SHEET_CREATIVE_TRACKER, tab, [CREATIVE_HEADERS.map(h => clean(row[h]))], token);
     return res.status(200).json({ ok: true, status: row.status });
   } catch (err) {
     console.error('[creative-link]', err);

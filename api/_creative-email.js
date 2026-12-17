@@ -47,17 +47,20 @@ function secret() {
   if (!s) throw new Error('CREATIVE_LINK_SECRET / CRON_SECRET is not set');
   return s;
 }
-function linkToken(brand, id) {
-  return crypto.createHmac('sha256', secret()).update(`${brand}|${id}`).digest('hex').slice(0, 32);
+// Test mode (api/creative-test-email.js): test creatives live on a separate
+// "<brand> test" tab and their links carry &test=1, signed into the token.
+const creativeTab = (brand, test) => (test ? `${brand} test` : brand);
+function linkToken(brand, id, test) {
+  return crypto.createHmac('sha256', secret()).update(`${brand}|${id}${test ? '|test' : ''}`).digest('hex').slice(0, 32);
 }
-function tokenOk(brand, id, t) {
+function tokenOk(brand, id, t, test) {
   if (!brand || !id || !t) return false;
-  const want = Buffer.from(linkToken(brand, id));
+  const want = Buffer.from(linkToken(brand, id, test));
   const got = Buffer.from(String(t));
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
-function linkUrl(brand, id) {
-  return `${BASE_URL}/reports/creative-link.html?brand=${encodeURIComponent(brand)}&id=${encodeURIComponent(id)}&t=${linkToken(brand, id)}`;
+function linkUrl(brand, id, test) {
+  return `${BASE_URL}/reports/creative-link.html?brand=${encodeURIComponent(brand)}&id=${encodeURIComponent(id)}${test ? '&test=1' : ''}&t=${linkToken(brand, id, test)}`;
 }
 
 // Newest row per id (append-only storage).
@@ -78,9 +81,9 @@ function niceDate(s) {
   return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
-function emailHtml(c, { reminder }) {
+function emailHtml(c, { reminder, test }) {
   const brand = brandLabel(c.brand);
-  const url = linkUrl(c.brand, c.id);
+  const url = linkUrl(c.brand, c.id, test);
   const row = (k, v) => v ? `<tr><td style="padding:6px 0;font-size:12px;color:#6B7BA2;width:120px;vertical-align:top;">${k}</td><td style="padding:6px 0;font-size:14px;color:#001F60;">${v}</td></tr>` : '';
   const intro = reminder
     ? `Last week this creative wasn’t running in ads yet. When it goes live, could you let us know where it’s running? It takes about a minute.`
@@ -89,6 +92,7 @@ function emailHtml(c, { reminder }) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0f2f7;padding:24px 0;"><tr><td align="center">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:10px;overflow:hidden;max-width:560px;">
   <tr><td style="background:#001F60;padding:18px 24px;color:#ffffff;font-family:Georgia,'Times New Roman',serif;font-size:20px;">${esc(brand)} · new creative${reminder ? ' (follow-up)' : ''}</td></tr>
+  ${test ? '<tr><td style="background:#fff1df;color:#7a4a00;padding:10px 24px;font-size:12px;">TEST: this email only went to you. Nothing you submit from it touches the real creative tracker or reaches the ads team.</td></tr>' : ''}
   <tr><td style="padding:22px 24px 6px;font-size:14px;line-height:1.55;color:#001F60;">Hi,<br><br>${intro}</td></tr>
   <tr><td style="padding:8px 24px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:2px solid #24E9A3;">
     ${row('Creative', `<b>${esc(c.creative_name)}</b>`)}
@@ -106,21 +110,21 @@ function emailHtml(c, { reminder }) {
 </td></tr></table></body></html>`;
 }
 
-async function sendCreativeEmail(c, { reminder = false } = {}) {
+async function sendCreativeEmail(c, { reminder = false, test = false, to = CREATIVE_ADS_TO, cc = CREATIVE_ADS_CC } = {}) {
   if (!process.env.ALERTS_API_KEY) throw new Error('ALERTS_API_KEY is not set');
-  const subject = `${reminder ? 'Follow-up: ' : ''}New ${brandLabel(c.brand)} creative: where is it running? (${c.creative_name})`;
+  const subject = `${test ? '[TEST] ' : ''}${reminder ? 'Follow-up: ' : ''}New ${brandLabel(c.brand)} creative: where is it running? (${c.creative_name})`;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.ALERTS_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: `Medaltus Reports <${FROM_EMAIL}>`, reply_to: REPLY_TO, to: CREATIVE_ADS_TO, cc: CREATIVE_ADS_CC, subject, html: emailHtml(c, { reminder }) }),
+    body: JSON.stringify({ from: `Medaltus Reports <${FROM_EMAIL}>`, reply_to: REPLY_TO, to, ...(cc && cc.length ? { cc } : {}), subject, html: emailHtml(c, { reminder, test }) }),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`Resend ${res.status}: ${text.slice(0, 300)}`);
-  console.log(`[creative-email] sent ${reminder ? 'reminder' : 'new-creative'} email for ${c.brand}/${c.id} to ${CREATIVE_ADS_TO.join(', ')} cc ${CREATIVE_ADS_CC.join(', ')}`);
+  console.log(`[creative-email] sent ${reminder ? 'reminder' : 'new-creative'} email for ${c.brand}/${c.id} to ${to.join(', ')}${cc && cc.length ? ' cc ' + cc.join(', ') : ''}${test ? ' [TEST]' : ''}`);
   return true;
 }
 
 module.exports = {
   CREATIVE_ADS_TO, CREATIVE_ADS_CC, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, STATUS_LIVE,
-  brandLabel, linkToken, tokenOk, linkUrl, latestById, sendCreativeEmail, emailHtml,
+  brandLabel, creativeTab, linkToken, tokenOk, linkUrl, latestById, sendCreativeEmail, emailHtml,
 };
