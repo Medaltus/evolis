@@ -710,6 +710,8 @@ details.inci-toggle[open] summary::before{content:'▾ ';}
 #ppc-creatives .cr-foot b{color:var(--navy);font-weight:600;}
 #ppc-creatives .cr-link{border:1px solid var(--navy);background:#fff;color:var(--navy);border-radius:999px;padding:4px 12px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;}
 #ppc-creatives .cr-link:hover{background:var(--navy);color:#fff;}
+#ppc-creatives .cr-hero2{border-top:1px solid #e4e8ef;padding-top:8px;}
+#ppc-creatives .cr-mid{font-size:16px;font-weight:700;color:var(--navy);line-height:1.15;}
 #ppc-creatives .cr-tgt li{display:flex;justify-content:space-between;gap:10px;align-items:baseline;}
 #ppc-creatives .cr-tgt-t{min-width:0;word-break:break-word;}
 #ppc-creatives .cr-tgt-n{font-size:11px;color:var(--muted);white-space:nowrap;}
@@ -27432,11 +27434,14 @@ window.addEventListener('load', async () => {
         : (g.label && g.label !== 'nodata' && avg[g.type].ctr != null ? `vs. ${pct(avg[g.type].ctr, 2)} for other ${typeName} creatives` : '');
       const hero = !r.imp ? `<div class="cr-empty-res">No ad data for these dates yet.</div>`
         : `<div class="cr-hero">
-            <div><div class="cr-big">${pct(r.ctr, 2)}</div><div class="cr-lbl">Click rate</div>${cmpChip ? `<div style="margin-top:4px;">${cmpChip}</div>` : ''}</div>
-            <div><div class="cr-big">${Math.round(r.orders).toLocaleString()}</div><div class="cr-lbl">Orders${r.cvr != null ? ' · ' + pct(r.cvr) + ' of clicks' : ''}</div></div>
-            <div><div class="cr-big">${r.acos != null ? Math.round(r.acos) + '%' : '—'}</div><div class="cr-lbl">ACoS · ${money0(r.spend)} spend</div></div>
+            <div><div class="cr-big">${money0(r.spend)}</div><div class="cr-lbl">Spend</div></div>
+            <div><div class="cr-big">${money0(r.sales)}</div><div class="cr-lbl">Sales</div></div>
+            <div><div class="cr-big">${r.acos != null ? Math.round(r.acos) + '%' : '—'}</div><div class="cr-lbl">ACoS</div></div>
+            <div class="cr-hero2"><div class="cr-mid">${pct(r.ctr, 2)}</div><div class="cr-lbl">Click rate</div>${cmpChip ? `<div style="margin-top:4px;">${cmpChip}</div>` : ''}</div>
+            <div class="cr-hero2"><div class="cr-mid">${Math.round(r.orders).toLocaleString()}</div><div class="cr-lbl">Orders${r.cvr != null ? ' · ' + pct(r.cvr) + ' of clicks' : ''}</div></div>
+            <div class="cr-hero2">${r.watched != null ? `<div class="cr-mid">${pct(r.watched)}</div><div class="cr-lbl">Watched to the end</div>` : `<div class="cr-mid">${Math.round(r.clicks).toLocaleString()}</div><div class="cr-lbl">Clicks</div>`}</div>
           </div>
-          <div class="cr-sub">${Math.round(r.imp).toLocaleString()} impressions · ${Math.round(r.clicks).toLocaleString()} clicks${r.watched != null ? ` · <b>${pct(r.watched)}</b> watched to the end` : ''}${cmpNote ? ` · ${escH(cmpNote)}` : ''}</div>
+          <div class="cr-sub">${Math.round(r.imp).toLocaleString()} impressions · ${Math.round(r.clicks).toLocaleString()} clicks${cmpNote ? ` · click rate ${escH(cmpNote)}` : ''}</div>
           <div class="cr-sub">${r.level === 'ad' ? 'For this ad' + (g.ads.length > 1 ? 's, combined' : '') : r.level === 'adgroup' ? 'For its ad group' : 'For its whole campaign' + (g.campaigns.length > 1 ? 's combined' : '') + (r.shared > 1 ? ', shared with ' + (r.shared === 2 ? 'another creative' : (r.shared - 1) + ' other creatives') : '')}</div>`;
       const where = g.type === 'sd'
         ? g.ads.map(a => `<li>${escH(a.campaign_name)}<span class="cr-ag">${escH(a.ad_group_name)}</span></li>`).join('')
