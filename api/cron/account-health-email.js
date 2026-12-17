@@ -95,7 +95,7 @@ const COUNT_CATEGORIES = [
 //     (tips, newsletters) show once. A manual_entries row marked Resolved can now close a notice
 //     with no ASIN too — put the notice's subject (or complaint ID) in the reason column.
 const SHIP_NOTICE_DAYS = 7;
-const REPORT_DONE = /we (reviewed your report and )?(altered or )?removed the reported content|took action on (the|your) report/i;
+const REPORT_DONE = /we\s+(reviewed\s+your\s+report\s+and\s+)?(altered\s+or\s+)?removed\s+the\s+reported\s+content|took\s+action\s+on\s+(the|your)\s+report/i;
 const SHIP_NOTICE = /confirm(ed)? (on-time )?shipment|failed to confirm/i;
 const GEO_INFO = /geographic sales restriction/i;
 const NO_RESTRICTION = /no restrictions on the listings|following listings are active/i;
@@ -407,7 +407,7 @@ function buildNotices(rows, master, today, since, manualRows = [], ctx = { live:
     if (GEO_INFO.test(o.type) && !o.isNew && !(o.manual && !MANUAL_DONE.test(o.manual.status) && DEACTIVATED.test(o.manual.action))) { open.splice(i, 1); continue; } // rule 5
     if (!o.manual) { // rule 7
       let why = '';
-      if (REPORT_DONE.test(o.lastSummaryText || '')) why = 'Amazon removed the reported content (your infringement report)';
+      if (REPORT_DONE.test(`${o.lastSummaryText || ''} ${o.summary || ''}`)) why = 'Amazon removed the reported content (your infringement report)';
       else if (SHIP_NOTICE.test(o.allText || '') && o.lastWhen < `${addDaysIso(today, -SHIP_NOTICE_DAYS)} 00:00`) why = `Shipment-confirmation reminder, nothing new in ${SHIP_NOTICE_DAYS} days`;
       else if (!DEACTIVATED.test(o.lastActionText || '')) {
         const dl = deadlineOf(o.allText || '');
