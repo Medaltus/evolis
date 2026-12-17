@@ -1,6 +1,6 @@
 /**
  * api/creative-test-email.js
- * GET /api/creative-test-email?brand=evolis[&reminder=1]
+ * GET /api/creative-test-email[?reminder=1]   (brand defaults to this dashboard's own)
  *
  * Added 2026-12-17 per Jaclyn — try the creative tracker's ads-manager
  * email end to end without bothering the ads team. Saves a sample
@@ -14,12 +14,13 @@
  */
 const crypto = require('crypto');
 const { ensureTab, appendRows, getSheetsToken } = require('./config/_sheets_client');
-const { SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, creativeTab, sendCreativeEmail } = require('./_creative-email');
+const { CREATIVE_BRANDS, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, creativeTab, sendCreativeEmail } = require('./_creative-email');
 
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  const brand = String(req.query.brand || 'evolis').trim().toLowerCase();
-  if (!/^[a-z0-9 _-]{1,60}$/.test(brand)) return res.status(400).json({ error: 'Unexpected brand' });
+  // Only this dashboard's own brand(s) — anything else is refused, so no stray test tabs.
+  const brand = String(req.query.brand || CREATIVE_BRANDS[0]).trim().toLowerCase();
+  if (!CREATIVE_BRANDS.includes(brand)) return res.status(400).json({ error: `brand must be one of: ${CREATIVE_BRANDS.join(', ')}` });
   const reminder = req.query.reminder === '1';
   try {
     const now = new Date();
