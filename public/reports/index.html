@@ -26642,22 +26642,20 @@ window.addEventListener('load', async () => {
     const ageDays = lastIso ? (Date.now() - new Date(lastIso).getTime()) / 86400000 : Infinity;
     const fresh = ageDays <= AI_RULES.analysisFreshDays;
     const status = !lastIso ? chip('nodata', 'Not run yet') : (fresh ? chip('strong', 'Up to date') : chip('opp', 'Due for a refresh'));
-    const who = lastRun ? `Run ${nice(lastRun.saved_at.substring(0, 10))} by ${escH(lastRun.run_by)}` : (latestDate ? `Last run ${nice(latestDate)} (name not recorded)` : 'Never run');
+    const who = lastRun ? `Last run ${nice(lastRun.saved_at.substring(0, 10))}` : (latestDate ? `Last run ${nice(latestDate)}` : 'Not run yet');
     const due = lastIso ? `next run due ${nice(ymd(new Date(new Date(lastIso).getTime() + AI_RULES.analysisFreshDays * 86400000)))}` : '';
     const heads = latest.filter(r => r.headline).slice(0, 4).map(r => `<li><b>${escH(D.nameBySku[String(r.sku || '').toUpperCase()] || r.sku)}:</b> ${escH(r.headline)}${r.status_badge ? ' <span class="ai-small">(' + escH(r.status_badge) + ')</span>' : ''}</li>`).join('');
-    const name = getName();
     return `<div class="ppc-card" id="ai-analysis-card">
       <div class="ai-run">
         <div style="display:flex;align-items:center;gap:10px;"><span class="ppc-card-title" style="margin:0;">PPC analysis</span>${status}</div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <span class="ai-small">${who}${due ? ' · ' + due : ''}</span>
-          <label class="ai-small" style="display:flex;align-items:center;gap:6px;">Your name <input id="ai-run-name" class="ai-input" style="width:150px;" value="${escH(name)}" autocomplete="name"></label>
           <button type="button" class="ai-btn primary" id="ai-run-btn" onclick="window._aiRunAnalysis()">Run analysis</button>
         </div>
       </div>
       <div class="${fresh ? '' : 'ai-dim'}" style="margin-top:12px;">${heads ? `<ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.6;">${heads}</ul><div class="ai-small" style="margin-top:6px;">From the latest run, one line per product. Full recommendations are on the Strategy by Product tab.</div>` : '<div class="ai-small">No analysis saved yet for this brand.</div>'}</div>
       ${lastRun && lastRun.note ? `<div class="ai-small" style="margin-top:8px;">${/^Number check passed/.test(lastRun.note) ? '✓ ' : ''}${escH(lastRun.note)}</div>` : ''}
-      <div class="ai-small" id="ai-run-status" style="margin-top:8px;">The analysis is run by hand so it’s clear who reviewed it. After ${AI_RULES.analysisFreshDays} days it shows “Due for a refresh” and the old text dims. Every number it writes is checked against the data before it’s saved; any line with a number that doesn’t match is left out.</div>
+      <div class="ai-small" id="ai-run-status" style="margin-top:8px;"></div>
     </div>`;
   }
 
@@ -26798,15 +26796,11 @@ window.addEventListener('load', async () => {
   }
 
   function howHtml() {
-    return `<div class="ppc-card"><details class="ai-details"><summary>How this page works</summary>
+    return `<div class="ppc-card"><details class="ai-details"><summary>What the labels mean</summary>
       <div class="ai-small" style="margin-top:10px;line-height:1.7;">
-        <b>Numbers:</b> worked out on page load from the nightly sheets (Ads Detail Cache, Ad Search Terms, Advertising Cache, Daily Business Report). Nothing is typed in by hand.<br>
-        <b>Labels:</b> Strong = converts at ${AI_RULES.strongX}× the comparison average or better. Opportunity = under half of it (placements and search groups also need ${Math.round(AI_RULES.oppSpendShare * 100)}%+ of spend). Too early to tell = under ${AI_RULES.minClicks} clicks (${AI_RULES.minClicksTerm} for a single search). No data yet = nothing in the sheet, shown instead of a misleading 0%.<br>
-        <b>Like for like:</b> searches are compared with ${BRAND_LABEL}’s average for searches, campaigns with campaigns of the same type, matrix cells with their own row, products with their own listing.<br>
-        <b>Branded:</b> contains ${BRAND_LABEL} or one of our product names, or is one of our own product pages.<br>
-        <b>Campaign types:</b> from how each campaign targets (Amazon’s automatic targeting, keywords, or product targeting). Anything that can’t be sorted shows as “Untagged” rather than a guess; the ads manager can set a type in section 6.<br>
-        <b>PPC analysis:</b> run by hand and logged by name. It only works from computed numbers; after ${AI_RULES.analysisFreshDays} days it shows “Due for a refresh.”<br>
-        <b>Data freshness:</b> if the ads data hasn’t updated in ${AI_RULES.dataStaleHours} hours, the top of the page says “Data may be behind.”
+        <b>Strong:</b> converts at ${AI_RULES.strongX}× the comparison or better. <b>Opportunity:</b> under half of it. <b>Too early to tell:</b> fewer than ${AI_RULES.minClicks} clicks so far. <b>No data yet:</b> nothing has run in this period.<br>
+        <b>Branded:</b> shoppers who searched ${BRAND_LABEL} or one of our product names, plus our ads shown on our own product pages.<br>
+        <b>Ad conversion:</b> orders per 100 ad clicks. <b>Listing conversion:</b> units per 100 sessions, from Amazon’s Business Report.
       </div></details></div>`;
   }
 
@@ -26859,9 +26853,7 @@ window.addEventListener('load', async () => {
 
   window._aiRunAnalysis = async function () {
     const btn = document.getElementById('ai-run-btn'), st = document.getElementById('ai-run-status');
-    const nameEl = document.getElementById('ai-run-name'); const name = (nameEl && nameEl.value || '').trim();
-    if (!name) { st.textContent = 'Add your name first, so the team knows who ran it.'; nameEl && nameEl.focus(); return; }
-    setName(name);
+    const name = 'Brand manager';
     btn.disabled = true; st.textContent = 'Running the PPC analysis… this can take a couple of minutes.';
     try {
       const res = await fetch('/api/run-ppc-strategy-analysis', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand: typeof INSIGHTS_BRAND_TAB !== 'undefined' ? INSIGHTS_BRAND_TAB : BRAND }) });
@@ -27143,7 +27135,7 @@ window.addEventListener('load', async () => {
     const C = S.collab || {};
     const apiDown = !S.collab;
     root.innerHTML = `
-      <div class="ai-filters"><label class="ai-filter"><span class="ai-flabel">Your name</span><input id="at-name" class="ai-input" style="width:220px;" value="${escH(getName())}" autocomplete="name" onchange="window._atName(this.value)"></label><span class="ai-small" style="flex:1 1 240px;">Saved with everything you post, so the team knows who to follow up with. Edits never overwrite: the full history stays in the sheet.</span></div>
+      <div class="ai-filters"><label class="ai-filter"><span class="ai-flabel">Your name</span><input id="at-name" class="ai-input" style="width:220px;" value="${escH(getName())}" autocomplete="name" onchange="window._atName(this.value)"></label><span class="ai-small" style="flex:1 1 240px;">Shown next to anything you post.</span></div>
       ${apiDown ? '<div class="ai-callout opp">Saved updates couldn’t be loaded right now. You can still read the checklist; try again in a minute to post.</div>' : ''}
       ${stepsHtml()}
       ${updateHtml(C)}
