@@ -10,6 +10,7 @@
  * The link in it opens the real one-screen page with real campaigns;
  * answers are saved to the test tab only.
  *   ?reminder=1 sends the one-week follow-up version instead.
+ *   ?product=<name> fills in a product (default: none, shown as 'Brand-wide / several').
  * Test emails only ever go to TEST_TO in _creative-email.js.
  */
 const crypto = require('crypto');
@@ -26,7 +27,7 @@ module.exports = async function handler(req, res) {
     const now = new Date();
     const delivered = new Date(now.getTime() - 3 * 864e5).toISOString().slice(0, 10);
     const row = {
-      id: crypto.randomUUID(), brand, creative_name: 'Sample video (test)', format: 'Video', product: 'Reverse Activator',
+      id: crypto.randomUUID(), brand, creative_name: 'Sample video (test)', format: 'Video', product: String(req.query.product || '').slice(0, 200), // blank = 'Brand-wide / several'
       made_by: 'Creative team', delivered_date: delivered, file_link: '', ad_type: '', campaigns: '', live_date: '',
       status: STATUS_DELIVERED, what_it_tests: 'Test of the ads-manager email', notes: '', author: 'Test email', saved_at: now.toISOString(),
       ads_reply: '', ads_replied_at: '', reminder_sent_at: '',
