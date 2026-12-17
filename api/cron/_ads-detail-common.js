@@ -22,6 +22,23 @@
  *                        column, only this tab misses a day, never the sb tab
  * Plus _meta / _meta_hol (report IDs + status, one per seller account).
  *
+ * ADDED 2026-12-17 — creative results + targeting (RESULT_REPORTS, pulled by
+ * sync-ads-results-request.js / -process.js with their own _meta_results /
+ * _meta_results_hol tab so they never hold up the detail reports):
+ *   "<brand> sd creatives" Sponsored Display results by ad group × day. Amazon
+ *                        has no creative-level SD report; each SD ad group
+ *                        runs its creative(s), so the row carries that ad
+ *                        group's creative name / type / asset IDs, joined
+ *                        from "<brand> creatives" (creative_count > 1 means
+ *                        the numbers are shared by several creatives)
+ *   "<brand> sb ads"     Sponsored Brands results by ad × day, with the ad's
+ *                        creative details joined the same way (by ad_id)
+ *   "<brand> targeting"  Sponsored Brands + Sponsored Display results by
+ *                        keyword / product / audience target × day (ad_type
+ *                        sb / sd). SP targeting + SB search terms already
+ *                        live in the Ad Search Terms Cache; SD has no
+ *                        search-term report.
+ *
  * Orders = purchases (SP 7-day attribution, same window as the monthly ad
  * summary; SD purchases). cvr = orders ÷ clicks × 100.
  */
@@ -46,7 +63,70 @@ const HEADERS = {
   sbvideo: ['date', 'ad_type', 'campaign_name', 'campaign_id', 'impressions', 'viewable_impressions',
     'video_first_quartile_views', 'video_midpoint_views', 'video_third_quartile_views', 'video_complete_views',
     'video_5s_views', 'last_updated'],
+  'sd creatives': ['date', 'ad_type', 'campaign_name', 'campaign_id', 'ad_group_name', 'ad_group_id',
+    'creative_count', 'creative_type', 'headline', 'creative_names', 'asset_ids',
+    'impressions', 'viewable_impressions', 'clicks', 'spend', 'orders', 'sales', 'units', 'ntb_orders',
+    'detail_page_views', 'video_complete_views', 'ctr', 'cvr', 'acos', 'cpc', 'last_updated'],
+  'sb ads': ['date', 'ad_type', 'campaign_name', 'campaign_id', 'ad_group_name', 'ad_group_id', 'ad_id', 'ad_name',
+    'creative_type', 'headline', 'creative_names', 'asset_ids',
+    'impressions', 'viewable_impressions', 'clicks', 'spend', 'orders', 'sales', 'units', 'ntb_orders',
+    'video_5s_views', 'video_complete_views', 'ctr', 'cvr', 'acos', 'cpc', 'last_updated'],
+  targeting: ['date', 'ad_type', 'campaign_name', 'campaign_id', 'ad_group_name', 'ad_group_id', 'target_id',
+    'targeting', 'match_type', 'targeting_type', 'impressions', 'clicks', 'spend', 'orders', 'sales', 'units',
+    'ctr', 'cvr', 'acos', 'cpc', 'last_updated'],
 };
+
+// Creative results + targeting — own request/process pair (see header).
+// SB = 14-day attribution (Amazon's only window for SB); SD = Amazon's SD
+// default (purchases / sales), same as the "<brand> asin" SD rows.
+const RESULT_REPORTS = [
+  { label: 'sd_adgroup', tab: 'sd creatives', adType: 'sd', reportTypeId: 'sdAdGroup', adProduct: 'SPONSORED_DISPLAY',
+    groupBy: ['adGroup'], joinCreatives: true,
+    columns: ['date', 'campaignName', 'campaignId', 'adGroupName', 'adGroupId', 'impressions', 'impressionsViews',
+      'clicks', 'cost', 'purchases', 'sales', 'unitsSold', 'newToBrandPurchases', 'detailPageViews', 'videoCompleteViews'] },
+  { label: 'sb_ads', tab: 'sb ads', adType: 'sb', reportTypeId: 'sbAds', adProduct: 'SPONSORED_BRANDS',
+    groupBy: ['ads'], joinCreatives: true,
+    columns: ['date', 'campaignName', 'campaignId', 'adGroupName', 'adGroupId', 'adId', 'impressions',
+      'viewableImpressions', 'clicks', 'cost', 'purchases', 'sales', 'unitsSold', 'newToBrandPurchases',
+      'video5SecondViews', 'videoCompleteViews'] },
+  { label: 'sb_targeting', tab: 'targeting', adType: 'sb', reportTypeId: 'sbTargeting', adProduct: 'SPONSORED_BRANDS',
+    groupBy: ['targeting'],
+    columns: ['date', 'campaignName', 'campaignId', 'adGroupName', 'adGroupId', 'keywordId', 'keywordText',
+      'matchType', 'targetingExpression', 'targetingText', 'targetingType', 'impressions', 'clicks', 'cost',
+      'purchases', 'sales', 'unitsSold'] },
+  { label: 'sd_targeting', tab: 'targeting', adType: 'sd', reportTypeId: 'sdTargeting', adProduct: 'SPONSORED_DISPLAY',
+    groupBy: ['targeting'],
+    columns: ['date', 'campaignName', 'campaignId', 'adGroupName', 'adGroupId', 'targetingId', 'targetingExpression',
+      'targetingText', 'impressions', 'clicks', 'cost', 'purchases', 'sales', 'unitsSold'] },
+];
+
+// "<brand> creatives" rows → lookups by SD ad group and by SB ad ID.
+function creativeLookup(rows) {
+  const byGroup = new Map(), byAd = new Map();
+  const info = c => ({
+    type: c.creative_type || '', headline: c.headline || '',
+    names: [c.video_names, c.image_names, c.logo_name].filter(Boolean).join(' | '),
+    assets: [c.video_asset_ids, c.image_asset_ids, c.logo_asset_id].filter(Boolean).join(', '),
+    adName: c.ad_name || '',
+  });
+  for (const c of rows || []) {
+    const t = String(c.ad_type || '').toUpperCase();
+    if (t === 'SD' && c.ad_group_id) {
+      const k = String(c.ad_group_id);
+      if (!byGroup.has(k)) byGroup.set(k, []);
+      byGroup.get(k).push(info(c));
+    } else if (t === 'SB' && c.ad_id) byAd.set(String(c.ad_id), info(c));
+  }
+  const uniq = a => [...new Set(a.filter(Boolean))].join(' || ');
+  return {
+    group(id) {
+      const list = byGroup.get(String(id || '')) || [];
+      return { count: list.length, type: uniq(list.map(x => x.type)), headline: uniq(list.map(x => x.headline)),
+        names: uniq(list.map(x => x.names)), assets: uniq(list.map(x => x.assets)) };
+    },
+    ad(id) { return byAd.get(String(id || '')) || { type: '', headline: '', names: '', assets: '', adName: '' }; },
+  };
+}
 
 // One Amazon report per label. `tab` = which brand tab type it fills.
 const REPORTS = [
@@ -84,7 +164,28 @@ const r2 = v => Math.round(n(v) * 100) / 100;
 const pct = (a, b) => (n(b) > 0 ? r2((n(a) / n(b)) * 100) : '');
 
 // Raw Amazon row → sheet row (array in HEADERS[tab] order)
-function toSheetRow(rep, r, now) {
+function toSheetRow(rep, r, now, lookup) {
+  if (rep.tab === 'sd creatives' || rep.tab === 'sb ads' || rep.tab === 'targeting') {
+    const spend = n(r.cost), sales = n(r.sales), orders = n(r.purchases), clicks = n(r.clicks), impr = n(r.impressions);
+    const tail = [pct(clicks, impr), pct(orders, clicks), pct(spend, sales), clicks ? r2(spend / clicks) : '', now];
+    const head = [r.date, rep.adType, r.campaignName, String(r.campaignId || ''), r.adGroupName || '', String(r.adGroupId || '')];
+    if (rep.tab === 'sd creatives') {
+      const c = lookup ? lookup.group(r.adGroupId) : { count: '', type: '', headline: '', names: '', assets: '' };
+      return [...head, c.count, c.type, c.headline, c.names, c.assets,
+        impr, n(r.impressionsViews), clicks, r2(spend), orders, r2(sales), n(r.unitsSold), n(r.newToBrandPurchases),
+        n(r.detailPageViews), n(r.videoCompleteViews), ...tail];
+    }
+    if (rep.tab === 'sb ads') {
+      const c = lookup ? lookup.ad(r.adId) : { type: '', headline: '', names: '', assets: '', adName: '' };
+      return [...head, String(r.adId || ''), c.adName, c.type, c.headline, c.names, c.assets,
+        impr, n(r.viewableImpressions), clicks, r2(spend), orders, r2(sales), n(r.unitsSold), n(r.newToBrandPurchases),
+        n(r.video5SecondViews), n(r.videoCompleteViews), ...tail];
+    }
+    const target = r.keywordText || r.targetingText || r.targetingExpression || '';
+    return [...head, String(r.keywordId || r.targetingId || ''), target, r.matchType || '',
+      r.targetingType || (rep.adType === 'sd' ? 'display' : ''), impr, clicks, r2(spend), orders, r2(sales),
+      n(r.unitsSold), ...tail];
+  }
   if (rep.tab === 'placement') {
     const spend = n(r.cost), sales = n(r.sales7d), orders = n(r.purchases7d), clicks = n(r.clicks);
     return [r.date, r.campaignName, String(r.campaignId || ''), rep.adType, prettyPlacement(r.placementClassification),
@@ -157,4 +258,4 @@ async function downloadReport(url) {
   return JSON.parse(text);
 }
 
-module.exports = { SHEET_ADS_DETAIL, META_HEADERS, RETAIN_DAYS, HEADERS, REPORTS, toSheetRow, adFetch, discoverProfileId, downloadReport };
+module.exports = { SHEET_ADS_DETAIL, META_HEADERS, RETAIN_DAYS, HEADERS, REPORTS, RESULT_REPORTS, creativeLookup, toSheetRow, adFetch, discoverProfileId, downloadReport };

@@ -25,11 +25,15 @@ const { getAccount, brandsForAccount, metaTabFor, cronLabel } = require('../_acc
 const { ensureTab, readRows, replaceRows } = require('../config/_sheets_client');
 const { sendCronFailureAlert } = require('../_alerts');
 const { identifyBrand } = require('./sync-ad-search-terms-process');
-const { SHEET_ADS_DETAIL, META_HEADERS, RETAIN_DAYS, HEADERS, REPORTS, toSheetRow, adFetch, downloadReport } = require('./_ads-detail-common');
+const { SHEET_ADS_DETAIL, META_HEADERS, RETAIN_DAYS, HEADERS, REPORTS: DETAIL_REPORTS, toSheetRow, adFetch, downloadReport, creativeLookup } = require('./_ads-detail-common');
 
 const TIME_BUDGET_MS = 230_000;
 
-module.exports = async (req, res) => {
+// CHANGED 2026-12-17: built by makeHandler() so sync-ads-results-process.js
+// reuses it with its own report list and _meta_results tab. Behaviour for the
+// detail reports is unchanged.
+function makeHandler({ reports: REPORTS, metaBase = '_meta', cronName = 'sync-ads-detail-process' }) {
+return async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
     return res.status(401).json({ error: 'Unauthorized' });
@@ -38,8 +42,8 @@ module.exports = async (req, res) => {
   let account;
   try { account = getAccount(req); }
   catch (err) { return res.status(err.status || 400).json({ error: err.message }); }
-  const META_TAB = metaTabFor(account);
-  const CRON = cronLabel('sync-ads-detail-process', account);
+  const META_TAB = metaTabFor(account, metaBase);
+  const CRON = cronLabel(cronName, account);
   const accountBrands = brandsForAccount(account);
   if (!accountBrands.length) return res.status(200).json({ skipped: true, account });
   const allowed = new Set(accountBrands.map(b => b.tabName));
@@ -105,16 +109,31 @@ module.exports = async (req, res) => {
   if (failures.length) await sendCronFailureAlert(CRON, failures.join('\n').slice(0, 1500));
   return res.status(200).json({ account, range, overall: updates.ad_status, results });
 };
+}
+
+module.exports = makeHandler({ reports: DETAIL_REPORTS });
+module.exports.makeHandler = makeHandler;
 
 // Group one report's rows by brand and replace its date window in each brand tab.
 async function writeReport(rep, raw, range, now, matchBrand, allowed, started) {
-  const byTab = new Map();
+  const rawByTab = new Map();
   let unmatched = 0;
   for (const r of raw) {
     const tab = matchBrand(r.campaignName);
     if (!tab || !allowed.has(tab)) { unmatched++; continue; }
-    if (!byTab.has(tab)) byTab.set(tab, []);
-    byTab.get(tab).push(toSheetRow(rep, r, now));
+    if (!rawByTab.has(tab)) rawByTab.set(tab, []);
+    rawByTab.get(tab).push(r);
+  }
+  // Reports with joinCreatives get each row's creative details (name, type,
+  // asset IDs) from that brand's "<brand> creatives" tab (sync-ad-creatives).
+  const byTab = new Map();
+  for (const [tab, rs] of rawByTab) {
+    let lookup = null;
+    if (rep.joinCreatives) {
+      const cr = await readRows(SHEET_ADS_DETAIL, `${tab} creatives`).catch(() => []);
+      lookup = creativeLookup(cr);
+    }
+    byTab.set(tab, rs.map(r => toSheetRow(rep, r, now, lookup)));
   }
   const headers = HEADERS[rep.tab];
   const iDate = headers.indexOf('date'), iType = headers.indexOf('ad_type');

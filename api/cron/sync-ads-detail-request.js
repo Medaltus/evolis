@@ -21,9 +21,14 @@ const { getAdToken } = require('../_spauth');
 const { getAccount, brandsForAccount, metaTabFor, cronLabel } = require('../_account');
 const { ensureTab, readRows, replaceRows } = require('../config/_sheets_client');
 const { sendCronFailureAlert } = require('../_alerts');
-const { SHEET_ADS_DETAIL, META_HEADERS, REPORTS, adFetch, discoverProfileId } = require('./_ads-detail-common');
+const { SHEET_ADS_DETAIL, META_HEADERS, REPORTS: DETAIL_REPORTS, adFetch, discoverProfileId } = require('./_ads-detail-common');
 
-module.exports = async (req, res) => {
+// CHANGED 2026-12-17: the handler is built by makeHandler() so the creative
+// results / targeting pair (sync-ads-results-request.js) reuses it with its
+// own report list and its own _meta_results tab. This file's behaviour is
+// unchanged.
+function makeHandler({ reports: REPORTS, metaBase = '_meta', cronName = 'sync-ads-detail-request', namePrefix = 'detail' }) {
+return async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
     return res.status(401).json({ error: 'Unauthorized' });
@@ -31,8 +36,8 @@ module.exports = async (req, res) => {
   let account;
   try { account = getAccount(req); }
   catch (err) { return res.status(err.status || 400).json({ error: err.message }); }
-  const META_TAB = metaTabFor(account);
-  const CRON = cronLabel('sync-ads-detail-request', account);
+  const META_TAB = metaTabFor(account, metaBase);
+  const CRON = cronLabel(cronName, account);
   if (!brandsForAccount(account).length) return res.status(200).json({ skipped: true, account, reason: 'no active brands' });
 
   let range;
@@ -47,7 +52,7 @@ module.exports = async (req, res) => {
     for (let i = 0; i < REPORTS.length; i++) {
       if (i) await sleep(5000);
       const rep = REPORTS[i];
-      const out = await requestReport(token, profileId, rep, range);
+      const out = await requestReport(token, profileId, rep, range, namePrefix);
       if (out.id) ids[rep.label] = out.id; else errors[rep.label] = out.error;
     }
     if (!Object.keys(ids).length) {
@@ -80,11 +85,15 @@ module.exports = async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 };
+}
 
-async function requestReport(token, profileId, rep, range) {
+module.exports = makeHandler({ reports: DETAIL_REPORTS });
+module.exports.makeHandler = makeHandler;
+
+async function requestReport(token, profileId, rep, range, namePrefix) {
   for (let attempt = 1; attempt <= 5; attempt++) {
     const { status, body, text, retryAfter } = await adFetch('POST', '/reporting/reports', token, profileId, {
-      name: `detail_${rep.label}_${range.start}_${range.end}`,
+      name: `${namePrefix}_${rep.label}_${range.start}_${range.end}`,
       startDate: range.start, endDate: range.end,
       configuration: { adProduct: rep.adProduct, groupBy: rep.groupBy, columns: rep.columns,
         reportTypeId: rep.reportTypeId, timeUnit: 'DAILY', format: 'GZIP_JSON' },
