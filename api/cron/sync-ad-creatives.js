@@ -54,6 +54,31 @@ module.exports = async (req, res) => {
     const profileId = await discoverProfileId(token, account);
     const api = (method, path, body, accept, contentType) => adCall(token, profileId, method, path, body, accept, contentType);
 
+    // ── ?debug=probe — ask Amazon which reports/columns exist (requests are
+    //    harmless: they only queue reports nobody downloads) ───────────────
+    if (req.query.debug === 'probe') {
+      const y = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10);
+      const P = (name, adProduct, reportTypeId, groupBy, columns) => ({ name, cfg: { adProduct, reportTypeId, groupBy, columns, timeUnit: 'DAILY', format: 'GZIP_JSON' } });
+      const tries = [
+        P('bogus type (lists valid types)', 'SPONSORED_DISPLAY', 'zzzNotAType', ['campaign'], ['date']),
+        P('SD advertised product + adId', 'SPONSORED_DISPLAY', 'sdAdvertisedProduct', ['advertiser'], ['date', 'campaignName', 'adGroupName', 'adId', 'promotedAsin', 'impressions', 'clicks', 'cost', 'purchases', 'sales']),
+        P('SD ad group', 'SPONSORED_DISPLAY', 'sdAdGroup', ['adGroup'], ['date', 'campaignName', 'adGroupName', 'adGroupId', 'impressions', 'clicks', 'cost', 'purchases', 'sales', 'videoCompleteViews']),
+        P('SD creative (guess)', 'SPONSORED_DISPLAY', 'sdCreative', ['creative'], ['date', 'creativeId', 'impressions']),
+        P('SD targeting', 'SPONSORED_DISPLAY', 'sdTargeting', ['targeting'], ['date', 'campaignName', 'adGroupName', 'targetingExpression', 'targetingText', 'impressions', 'clicks', 'cost', 'purchases', 'sales']),
+        P('SD matched target', 'SPONSORED_DISPLAY', 'sdMatchedTarget', ['matchedTarget'], ['date', 'campaignName', 'adGroupName', 'matchedTargetAsin', 'impressions', 'clicks', 'cost', 'purchases', 'sales']),
+        P('SB ads', 'SPONSORED_BRANDS', 'sbAds', ['ads'], ['date', 'campaignName', 'adGroupName', 'adId', 'impressions', 'clicks', 'cost', 'purchases', 'sales', 'video5SecondViews', 'videoCompleteViews']),
+        P('SB targeting', 'SPONSORED_BRANDS', 'sbTargeting', ['targeting'], ['date', 'campaignName', 'adGroupName', 'keywordText', 'matchType', 'targetingExpression', 'targetingType', 'impressions', 'clicks', 'cost', 'purchases', 'sales']),
+      ];
+      const out = [];
+      for (const t of tries) {
+        const r = await api('POST', '/reporting/reports', { name: `probe ${t.name} ${Date.now()}`, startDate: y, endDate: y, configuration: t.cfg },
+          'application/vnd.createasyncreportrequest.v3+json', 'application/vnd.createasyncreportrequest.v3+json');
+        out.push({ probe: t.name, status: r.status, ok: !!(r.body && r.body.reportId), detail: r.body && (r.body.detail || r.body.message || r.body.code) });
+        await sleep(1500);
+      }
+      return res.status(200).json({ account, probes: out });
+    }
+
     // ── Sponsored Brands: campaigns, ad groups, ads ───────────────────────
     const sbCampaigns = await listV4(api, '/sb/v4/campaigns/list', 'campaigns', 'application/vnd.sbcampaignresource.v4+json');
     const sbAdGroups = await listV4(api, '/sb/v4/adGroups/list', 'adGroups', 'application/vnd.sbadgroupresource.v4+json');
