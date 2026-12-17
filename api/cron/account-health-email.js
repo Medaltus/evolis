@@ -375,6 +375,19 @@ function buildNotices(rows, master, today, since, manualRows = [], ctx = { live:
       product: String(r[4] || '').trim() || (m ? m.name : ''), type: manual.reason || 'Account Health item', action: manual.action,
       history: '', ids: '', summary: '', lastWhen: when || '', isNew: false, manual, acct: 'NewDerm', mkt: 'US' });
   }
+  // Rule 1 (captured and manual alike): a deactivated / removed / suppressed listing that is
+  // BUYABLE in today's Products Cache and not in today's inactive scan → resolved.
+  for (let i = open.length - 1; i >= 0; i--) {
+    const o = open[i];
+    if (!o.isAsin) continue;
+    const wasDown = DEACTIVATED.test(o.lastActionText || o.action || '') || (o.manual && DEACTIVATED.test(o.manual.action));
+    const liveNow = ctx.live.get(o.key);
+    if (wasDown && liveNow && liveNow.buyable && !ctx.inactiveAsins.has(o.key)) {
+      resolved.push({ key: o.key, why: o.manual ? 'Listing active again — mark its manual entry Resolved' : 'Listing active again',
+        type: o.type, lastWhen: o.lastWhen, logKey: `${o.key}|${o.lastActionWhen || o.lastWhen}`, manual: !!o.manual });
+      open.splice(i, 1);
+    }
+  }
   // Rules 4–6 (ADDED 2026-12-17) — see the notes at the top.
   const pendingAtRisk = o => !o.manual && AT_RISK.test(o.lastActionText || '') && !DEACTIVATED.test(o.lastActionText || '');
   for (let i = open.length - 1; i >= 0; i--) {
@@ -403,19 +416,6 @@ function buildNotices(rows, master, today, since, manualRows = [], ctx = { live:
       });
     } else if (amazonOpen < list.length) {
       list.forEach(o => { o.countNote = `Amazon's Account Health page shows ${amazonOpen} open in this category for ${acct} ${mkt} (as of ${fmtShort(acc.date)}) — ${list.length} listed here`; });
-    }
-  }
-  // Rule 1 (captured and manual alike): a deactivated / removed / suppressed listing that is
-  // BUYABLE in today's Products Cache and not in today's inactive scan → resolved.
-  for (let i = open.length - 1; i >= 0; i--) {
-    const o = open[i];
-    if (!o.isAsin) continue;
-    const wasDown = DEACTIVATED.test(o.lastActionText || o.action || '') || (o.manual && DEACTIVATED.test(o.manual.action));
-    const liveNow = ctx.live.get(o.key);
-    if (wasDown && liveNow && liveNow.buyable && !ctx.inactiveAsins.has(o.key)) {
-      resolved.push({ key: o.key, why: o.manual ? 'Listing active again — mark its manual entry Resolved' : 'Listing active again',
-        type: o.type, lastWhen: o.lastWhen, logKey: `${o.key}|${o.lastActionWhen || o.lastWhen}`, manual: !!o.manual });
-      open.splice(i, 1);
     }
   }
   open.sort((a, b) => b.lastWhen.localeCompare(a.lastWhen));
