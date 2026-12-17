@@ -81,7 +81,12 @@ const _headerChecked = new Set();
 async function ensureCreativeHeader(tab, token) {
   if (_headerChecked.has(tab)) return;
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_CREATIVE_TRACKER}/values/`;
-  const r = await fetch(`${base}${encodeURIComponent(`${tab}!1:1`)}`, { headers: { Authorization: `Bearer ${token}` } });
+  let r;
+  for (let attempt = 1; ; attempt++) { // Sheets read quota (429) → wait and retry
+    r = await fetch(`${base}${encodeURIComponent(`${tab}!1:1`)}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (r.status !== 429 || attempt >= 4) break;
+    await new Promise(res => setTimeout(res, 15000 * attempt));
+  }
   if (!r.ok) throw new Error(`reading ${tab} header: ${r.status}`);
   const have = ((await r.json()).values || [[]])[0] || [];
   if (have.length < CREATIVE_HEADERS.length && have.every((h, i) => String(h).trim() === CREATIVE_HEADERS[i])) {

@@ -54,6 +54,7 @@ module.exports = async (req, res) => {
   try {
     const token = dryRun ? null : await getSheetsToken(SHEET_CREATIVE_TRACKER);
     for (const brand of brandTabs) {
+      await new Promise(r => setTimeout(r, 1500)); // spread Sheets reads (read quota)
       const tab = creativeTab(brand, test);
       const rows = await readRows(SHEET_CREATIVE_TRACKER, tab).catch(() => null);
       const ads = await loadBrandAds(brand);
