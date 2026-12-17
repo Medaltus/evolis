@@ -62,7 +62,12 @@ module.exports = async (req, res) => {
     // ── Sponsored Display: campaigns, ad groups, creatives ────────────────
     const sdCampaigns = await getList(api, '/sd/campaigns?stateFilter=enabled,paused');
     const sdAdGroups = await getList(api, '/sd/adGroups?stateFilter=enabled,paused');
-    const sdCreatives = await getList(api, '/sd/creatives');
+    // SD creatives must be asked for by ad group (Amazon rejects an unfiltered list)
+    const sdCreatives = [];
+    const agIds = sdAdGroups.map(g => String(g.adGroupId));
+    for (let i = 0; i < agIds.length; i += 50) {
+      sdCreatives.push(...await getList(api, `/sd/creatives?adGroupIdFilter=${agIds.slice(i, i + 50).join(',')}`));
+    }
 
     if (debug) {
       const sampleSbAd = sbAds[0];
