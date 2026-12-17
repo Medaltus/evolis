@@ -16,12 +16,26 @@
  *
  * The dashboard reads through this endpoint (GET), not by CSV gid, so the
  * tabs can be created on first write without anyone looking up gids.
+ *
+ * Creative Tracker (kind "creative") — ADDED 2026-12-17 per Jaclyn. Lives
+ * on its own workbook, "Newderm - Ads Creative Tracker" (SHEET_CREATIVE_TRACKER
+ * env var if set, otherwise the ID below — a sheet ID is not a secret), one
+ * tab per brand (e.g. "evolis") so the creative team can read their own
+ * brand's list straight from the sheet. Same append-only rule as above.
  */
 const crypto = require('crypto');
 const { ensureTab, appendRows, readRows, getSheetsToken } = require('./config/_sheets_client');
 const sheets = require('./config/sheets');
 
+const SHEET_CREATIVE_TRACKER = process.env.SHEET_CREATIVE_TRACKER || '1-etP1gUDYWLZMEl6K3LeT2qkZX_v9GqGeC4cIveMVSs';
+
 const KINDS = {
+  creative: {
+    sheet: () => SHEET_CREATIVE_TRACKER,
+    tab: brand => brand,
+    headers: ['id', 'brand', 'creative_name', 'format', 'product', 'made_by', 'delivered_date', 'file_link', 'ad_type',
+      'campaigns', 'live_date', 'status', 'what_it_tests', 'notes', 'author', 'saved_at'],
+  },
   update: {
     tab: 'ppc_weekly_updates',
     headers: ['id', 'brand', 'week_of', 'changed', 'testing', 'working', 'help_needed', 'author', 'saved_at'],
@@ -62,6 +76,9 @@ function latestById(rows) {
   return Object.values(byId).sort((a, b) => String(b.saved_at || '').localeCompare(String(a.saved_at || '')));
 }
 
+const sheetFor = (cfg, fallback) => (cfg.sheet ? cfg.sheet() : fallback);
+const tabFor = (cfg, brand) => (typeof cfg.tab === 'function' ? cfg.tab(brand) : cfg.tab);
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -79,7 +96,7 @@ module.exports = async function handler(req, res) {
       const out = {};
       for (const [kind, cfg] of Object.entries(KINDS)) {
         // A tab that doesn't exist yet (nothing saved) reads as empty, not an error.
-        const rows = await readRows(sheetId, cfg.tab).catch(() => []);
+        const rows = await readRows(sheetFor(cfg, sheetId), tabFor(cfg, brand)).catch(() => []);
         out[kind] = latestById(rows.filter(r => String(r.brand || '').toLowerCase() === brand));
       }
       return res.status(200).json({ ok: true, brand, ...out });
@@ -98,9 +115,11 @@ module.exports = async function handler(req, res) {
     row.saved_at = new Date().toISOString();
     if (!clean(row.author)) return res.status(400).json({ error: 'Add your name so the team knows who saved this' });
 
-    await ensureTab(sheetId, cfg.tab, cfg.headers);
-    const token = await getSheetsToken(sheetId);
-    await appendRows(sheetId, cfg.tab, [cfg.headers.map(h => clean(row[h]))], token);
+    const sid = sheetFor(cfg, sheetId), tab = tabFor(cfg, row.brand);
+    if (!/^[a-z0-9 _-]{1,60}$/.test(tab)) return res.status(400).json({ error: 'Unexpected brand name' });
+    await ensureTab(sid, tab, cfg.headers);
+    const token = await getSheetsToken(sid);
+    await appendRows(sid, tab, [cfg.headers.map(h => clean(row[h]))], token);
     return res.status(200).json({ ok: true, id: row.id, saved_at: row.saved_at });
   } catch (err) {
     console.error('[ppc-collab]', err);

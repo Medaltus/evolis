@@ -15,6 +15,11 @@
  *   "<brand> asin"       SP + SD results by advertised ASIN × campaign × ad group × day
  *   "<brand> purchased"  SP purchased product: when an ad for one ASIN led to a
  *                        DIFFERENT ASIN being bought (halo), by day
+ *   "<brand> sb"         Sponsored Brands (incl. video) results by campaign × day
+ *                        — ADDED 2026-12-17 for the PPC page's Creative Tracker
+ *   "<brand> sbvideo"    Sponsored Brands video views by campaign × day — kept
+ *                        as its own report so if Amazon ever rejects a video
+ *                        column, only this tab misses a day, never the sb tab
  * Plus _meta / _meta_hol (report IDs + status, one per seller account).
  *
  * Orders = purchases (SP 7-day attribution, same window as the monthly ad
@@ -36,6 +41,11 @@ const HEADERS = {
     'spend', 'orders', 'sales', 'units', 'same_sku_orders', 'same_sku_sales', 'cvr', 'acos', 'last_updated'],
   purchased: ['date', 'campaign_name', 'campaign_id', 'ad_group_name', 'keyword', 'match_type', 'advertised_asin',
     'advertised_sku', 'purchased_asin', 'orders', 'sales', 'units', 'last_updated'],
+  sb: ['date', 'ad_type', 'campaign_name', 'campaign_id', 'impressions', 'clicks', 'spend', 'orders', 'sales',
+    'cvr', 'acos', 'cpc', 'last_updated'],
+  sbvideo: ['date', 'ad_type', 'campaign_name', 'campaign_id', 'impressions', 'viewable_impressions',
+    'video_first_quartile_views', 'video_midpoint_views', 'video_third_quartile_views', 'video_complete_views',
+    'video_5s_views', 'last_updated'],
 };
 
 // One Amazon report per label. `tab` = which brand tab type it fills.
@@ -56,6 +66,17 @@ const REPORTS = [
     groupBy: ['asin'],
     columns: ['date', 'campaignName', 'campaignId', 'adGroupName', 'keyword', 'matchType', 'advertisedAsin',
       'advertisedSku', 'purchasedAsin', 'purchasesOtherSku7d', 'salesOtherSku7d', 'unitsSoldOtherSku7d'] },
+  // Sponsored Brands — same columns the monthly ad summary has pulled in
+  // production since August (sync-advertising-request.js), plus date and
+  // campaignId. SB has no day-window variant (14-day attribution, Amazon's
+  // default for SB).
+  { label: 'sb_campaigns', tab: 'sb', adType: 'sb', reportTypeId: 'sbCampaigns', adProduct: 'SPONSORED_BRANDS',
+    groupBy: ['campaign'],
+    columns: ['date', 'campaignName', 'campaignId', 'impressions', 'clicks', 'cost', 'purchases', 'sales'] },
+  { label: 'sb_video', tab: 'sbvideo', adType: 'sb', reportTypeId: 'sbCampaigns', adProduct: 'SPONSORED_BRANDS',
+    groupBy: ['campaign'],
+    columns: ['date', 'campaignName', 'campaignId', 'impressions', 'viewableImpressions', 'videoFirstQuartileViews',
+      'videoMidpointViews', 'videoThirdQuartileViews', 'videoCompleteViews', 'video5SecondViews'] },
 ];
 
 const n = v => +v || 0;
@@ -81,6 +102,17 @@ function toSheetRow(rep, r, now) {
       sp ? n(r.purchasesSameSku7d) : '', sp ? r2(r.attributedSalesSameSku7d) : '',
       pct(orders, clicks), pct(spend, sales), now];
   }
+  if (rep.tab === 'sb') {
+    const spend = n(r.cost), sales = n(r.sales), orders = n(r.purchases), clicks = n(r.clicks);
+    return [r.date, rep.adType, r.campaignName, String(r.campaignId || ''), n(r.impressions), clicks, r2(spend),
+      orders, r2(sales), pct(orders, clicks), pct(spend, sales), clicks ? r2(spend / clicks) : '', now];
+  }
+  if (rep.tab === 'sbvideo') {
+    return [r.date, rep.adType, r.campaignName, String(r.campaignId || ''), n(r.impressions), n(r.viewableImpressions),
+      n(r.videoFirstQuartileViews), n(r.videoMidpointViews), n(r.videoThirdQuartileViews), n(r.videoCompleteViews),
+      n(r.video5SecondViews), now];
+  }
+  if (rep.tab !== 'purchased') throw new Error(`toSheetRow: no row format for tab "${rep.tab}"`);
   return [r.date, r.campaignName, String(r.campaignId || ''), r.adGroupName || '', r.keyword || '', r.matchType || '',
     r.advertisedAsin || '', r.advertisedSku || '', r.purchasedAsin || '',
     n(r.purchasesOtherSku7d), r2(r.salesOtherSku7d), n(r.unitsSoldOtherSku7d), now];

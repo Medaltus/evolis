@@ -26295,8 +26295,12 @@ window.addEventListener('load', async () => {
   };
   const TYPE_LABEL = { auto: 'Auto', kw: 'Manual · keywords', pt: 'Manual · product targeting', manual: 'Manual · mixed', display: 'Display', untagged: 'Untagged' };
   const TYPE_HINT = { auto: 'Amazon picks the searches', kw: 'We choose the search words', pt: 'Ads on chosen product pages', manual: 'Keywords and product targeting', display: 'Sponsored Display', untagged: 'Not sorted yet' };
-  const KIND_LABEL = { branded: 'Branded', nonbranded: 'Non-branded', pages: 'Product pages' };
-  const KIND_DESC = { branded: 'shoppers who search for ' + BRAND_LABEL, nonbranded: 'broad, non-branded searches', pages: 'ads on other products’ pages' };
+  // Search kinds. "Branded" (per Jaclyn 2026-12-17) = searches with the brand or a product name AND ads on our own
+  // product pages; they're shown as two columns so a click from a brand search isn't mixed up with one from our own page.
+  const KINDS = ['branded', 'ownpages', 'nonbranded', 'pages'];
+  const KIND_LABEL = { branded: 'Searched our brand', ownpages: 'On our own product pages', nonbranded: 'Generic searches', pages: 'On other brands’ pages' };
+  const KIND_HINT = { branded: 'typed ' + BRAND_LABEL + ' or a product name', ownpages: 'our ad on an ' + BRAND_LABEL + ' listing', nonbranded: 'e.g. “hair growth serum”', pages: 'our ad on another product’s listing' };
+  const KIND_DESC = { branded: 'shoppers who search for ' + BRAND_LABEL, ownpages: 'ads on our own product pages', nonbranded: 'generic, non-branded searches', pages: 'ads on other brands’ product pages' };
   const PLACE_ORDER = ['Top of search', 'Rest of search', 'Product pages', 'Off Amazon'];
   const PLACE_DESC = { 'Top of search': 'top of search results', 'Rest of search': 'further down search results', 'Product pages': 'ads on product pages', 'Off Amazon': 'off-Amazon placements' };
 
@@ -26315,6 +26319,8 @@ window.addEventListener('load', async () => {
     const p = s.split('/'); if (p.length === 3) return `${p[2].length === 2 ? '20' + p[2] : p[2].substring(0, 4)}-${p[0].padStart(2, '0')}-${p[1].padStart(2, '0')}`;
     return '';
   };
+  const nOrders = n => `${Math.round(n).toLocaleString()} order${Math.round(n) === 1 ? '' : 's'}`;
+  const nClicks = n => `${Math.round(n).toLocaleString()} click${Math.round(n) === 1 ? '' : 's'}`;
   const chip = (cls, text) => `<span class="ai-chip ${cls}">${escH(text)}</span>`;
   const LABEL_CHIP = { strong: chip('strong', 'Strong'), opp: chip('opp', 'Opportunity'), early: chip('early', 'Too early to tell'), nodata: chip('nodata', 'No data yet'), inline: '<span class="ai-small">In line</span>', '': '' };
   const cvrClass = l => l === 'strong' ? 'ai-good' : (l === 'opp' ? 'ai-low' : '');
@@ -26323,6 +26329,10 @@ window.addEventListener('load', async () => {
   async function csv(id, gid) {
     try { const r = await fetch(ovCsvUrl(id, gid)); if (!r.ok) return []; const t = await r.text(); return /^\s*</.test(t) ? [] : parseCsvToRows(t); }
     catch (e) { console.warn('[ads-insights] fetch failed', id, gid, e.message); return []; }
+  }
+  async function adsTab(tab) { // new Ads Detail tabs read by name through the API (no gid needed)
+    try { const r = await fetch('/api/ads-detail-tab?brand=' + BRAND + '&tab=' + tab); if (!r.ok) return []; const j = await r.json(); return Array.isArray(j.rows) ? j.rows : []; }
+    catch (e) { return []; }
   }
   async function collabGet() {
     try { const r = await fetch('/api/ppc-collab?brand=' + BRAND); if (!r.ok) return null; return await r.json(); }
@@ -26369,10 +26379,10 @@ window.addEventListener('load', async () => {
   const S = { data: null, filters: { period: 'last30', product: 'all', ctype: 'all', skind: 'all' }, collab: null, loading: null };
 
   async function loadAll() {
-    const [placement, asin, purchased, st, adv, br, master, strat, collab] = await Promise.all([
+    const [placement, asin, purchased, st, adv, br, master, strat, collab, sbRaw, sbvRaw] = await Promise.all([
       csv(ADS_DETAIL_ID, ADS_DETAIL_GID.placement), csv(ADS_DETAIL_ID, ADS_DETAIL_GID.asin), csv(ADS_DETAIL_ID, ADS_DETAIL_GID.purchased),
       csv(ST_ID, ST_GID), csv(ADV_CACHE.id, ADV_CACHE.gid), csv(DAILY_BR.id, DAILY_BR.gid), csv(MASTER.id, MASTER.gid),
-      csv(PPC_STRATEGY.id, PPC_STRATEGY.gid), collabGet(),
+      csv(PPC_STRATEGY.id, PPC_STRATEGY.gid), collabGet(), adsTab('sb'), adsTab('sbvideo'),
     ]);
     // Product names + brand words (brand name + every évolis product short name, per Jaclyn 2026-12-17)
     const nameByAsin = {}, nameBySku = {}, ownAsins = new Set();
@@ -26389,6 +26399,8 @@ window.addEventListener('load', async () => {
     });
     const norm = rows => rows.map(r => Object.assign(r, { date: normDate(r.date) })).filter(r => r.date);
     const P = norm(placement), A = norm(asin), H = norm(purchased), T = norm(st);
+    const SB = norm(sbRaw).filter(r => String(r.ad_type || '').toLowerCase() === 'sb');
+    const SBV = norm(sbvRaw).filter(r => String(r.ad_type || '').toLowerCase() === 'sb');
     const B = br.map(r => ({ date: normDate(r.date), asin: String(r.asin || '').trim().toUpperCase(), sessions: num(r.sessions), units: num(r.units_ordered) })).filter(r => r.date);
     const dataThrough = [P, A].reduce((m, rows) => rows.reduce((mm, r) => r.date > mm ? r.date : mm, m), '');
 
@@ -26417,7 +26429,7 @@ window.addEventListener('load', async () => {
     }
     function searchKind(term) {
       const t = String(term || '').trim().toLowerCase();
-      if (/^b0[0-9a-z]{8}$/.test(t)) return ownAsins.has(t) ? 'branded' : 'pages';
+      if (/^b0[0-9a-z]{8}$/.test(t)) return ownAsins.has(t) ? 'ownpages' : 'pages';
       for (const w of brandWords) if (t.includes(w)) return 'branded';
       return 'nonbranded';
     }
@@ -26426,7 +26438,7 @@ window.addEventListener('load', async () => {
     P.forEach(r => { r._ctype = campaignType(r.campaign_name, r.ad_type); });
     A.forEach(r => { r._ctype = campaignType(r.campaign_name, r.ad_type); r._asin = String(r.asin || '').trim().toUpperCase(); });
     H.forEach(r => { r._ctype = campaignType(r.campaign_name, 'sp'); });
-    return { P, A, H, T, B, adv, strat, collab, nameByAsin, nameBySku, dataThrough, overrides };
+    return { P, A, H, T, B, SB, SBV, adv, strat, collab, nameByAsin, nameBySku, dataThrough, overrides };
   }
 
   function windowFor(period, dataThrough) {
@@ -26450,7 +26462,7 @@ window.addEventListener('load', async () => {
     const okProd = asinV => F.product === 'all' || asinV === F.product;
     const A = D.A.filter(r => inW(r) && okType(r) && okProd(r._asin));
     const P = D.P.filter(r => inW(r) && okType(r));
-    const T = D.T.filter(r => inW(r) && okType(r) && (F.skind === 'all' || r._kind === F.skind));
+    const T = D.T.filter(r => inW(r) && okType(r) && (F.skind === 'all' || r._kind === F.skind || (F.skind === 'anybrand' && (r._kind === 'branded' || r._kind === 'ownpages'))));
     const H = D.H.filter(r => inW(r) && okType(r) && okProd(String(r.advertised_asin || '').trim().toUpperCase()));
     const B = D.B.filter(r => inW(r) && okProd(r.asin));
 
@@ -26464,7 +26476,7 @@ window.addEventListener('load', async () => {
     // Search kinds (search-term data)
     const stTot = { clicks: sum(T, 'clicks'), cost: sum(T, 'cost'), purch: sum(T, 'purchases'), sales: sum(T, 'sales') };
     const stAvg = stTot.clicks ? stTot.purch / stTot.clicks * 100 : 0;
-    const kinds = ['branded', 'nonbranded', 'pages'].map(key => {
+    const kinds = KINDS.map(key => {
       const rows = T.filter(r => r._kind === key);
       const g = { key, clicks: sum(rows, 'clicks'), cost: sum(rows, 'cost'), purch: sum(rows, 'purchases'), sales: sum(rows, 'sales') };
       g.cvr = g.clicks ? g.purch / g.clicks * 100 : null; g.acos = g.sales ? g.cost / g.sales * 100 : null;
@@ -26492,16 +26504,22 @@ window.addEventListener('load', async () => {
       const rows = T.filter(r => r._rowType === rt);
       const row = { type: rt, clicks: sum(rows, 'clicks'), cost: sum(rows, 'cost'), purch: sum(rows, 'purchases'), sales: sum(rows, 'sales') };
       row.cvr = row.clicks ? row.purch / row.clicks * 100 : null;
-      row.cells = ['branded', 'nonbranded', 'pages'].map(kk => {
+      row.cells = KINDS.map(kk => {
         const cr = rows.filter(r => r._kind === kk);
         const c = { kind: kk, clicks: sum(cr, 'clicks'), cost: sum(cr, 'cost'), purch: sum(cr, 'purchases'), sales: sum(cr, 'sales') };
         c.cvr = c.clicks ? c.purch / c.clicks * 100 : null; c.acos = c.sales ? c.cost / c.sales * 100 : null;
         c.share = row.cost ? c.cost / row.cost : 0;
-        c.label = cellLabel(c.cvr || 0, c.clicks, row.cvr || 0);
         return c;
       });
       return row;
     }).filter(r => r.clicks > 0);
+    // Each cell is compared with the same shoppers reached by the OTHER campaign types (its column), so
+    // brand searches are only ever compared with brand searches. No label when only one type reached them.
+    const matrixCols = KINDS.map((kk, i) => {
+      const cl = matrix.reduce((t, r) => t + r.cells[i].clicks, 0), pu = matrix.reduce((t, r) => t + r.cells[i].purch, 0), co = matrix.reduce((t, r) => t + r.cells[i].cost, 0);
+      return { kind: kk, clicks: cl, purch: pu, cost: co, cvr: cl ? pu / cl * 100 : null, typesWithClicks: matrix.filter(r => r.cells[i].clicks > 0).length };
+    });
+    matrix.forEach(r => r.cells.forEach((c, i) => { const col = matrixCols[i]; c.label = col.typesWithClicks < 2 ? (c.clicks && c.clicks < AI_RULES.minClicks ? 'early' : '') : cellLabel(c.cvr || 0, c.clicks, col.cvr || 0); }));
 
     // Search terms (top by spend)
     const termMap = {};
@@ -26567,11 +26585,11 @@ window.addEventListener('load', async () => {
 
     // Highlights (filled from the labels — nothing hand-written)
     const strongC = [], oppC = [];
-    kinds.forEach(g => { const c = { desc: KIND_DESC[g.key], short: KIND_LABEL[g.key].toLowerCase() + ' searches', cvr: g.cvr, orders: g.purch, spend: g.cost, share: g.spendShare }; if (g.label === 'strong') strongC.push(c); if (g.label === 'opp') oppC.push(c); });
+    kinds.forEach(g => { const c = { desc: KIND_DESC[g.key], short: KIND_DESC[g.key], cvr: g.cvr, orders: g.purch, spend: g.cost, share: g.spendShare }; if (g.label === 'strong') strongC.push(c); if (g.label === 'opp') oppC.push(c); });
     places.forEach(g => { const c = { desc: PLACE_DESC[g.name] || g.name.toLowerCase(), short: g.name.toLowerCase(), cvr: g.cvr, orders: g.orders, spend: g.spend, share: g.spendShare }; if (g.label === 'strong') strongC.push(c); if (g.label === 'opp') oppC.push(c); });
     strongC.sort((a, b) => b.orders - a.orders); oppC.sort((a, b) => b.spend - a.spend);
 
-    return { W, k, br, kinds, stTot, stAvg, places, plTot, plAvg, matrix, terms, campaigns, products, haloOrders, haloSales, pairs, sbSpend, advRowsInWindow, strongC, oppC, typeAvg };
+    return { W, k, br, kinds, stTot, stAvg, places, plTot, plAvg, matrix, terms, campaigns, products, haloOrders, haloSales, pairs, sbSpend, advRowsInWindow, strongC, oppC, typeAvg, matrixCols };
   }
 
   // ── rendering ──
@@ -26585,7 +26603,7 @@ window.addEventListener('load', async () => {
       <div class="ai-filter"><span class="ai-flabel">Period</span>${pills('period', [{ v: 'mtd', l: 'This month' }, { v: 'last30', l: 'Last 30 days' }, { v: 'lastmonth', l: 'Last month' }])}</div>
       <div class="ai-filter"><label class="ai-flabel" for="ai-prod">Product</label><select id="ai-prod" class="ai-select" onchange="window._aiSet('product',this.value)"><option value="all">All products</option>${prods.map(p => `<option value="${p.a}"${F.product === p.a ? ' selected' : ''}>${escH(p.n)}</option>`).join('')}</select></div>
       <div class="ai-filter"><span class="ai-flabel">Campaign type</span>${pills('ctype', [{ v: 'all', l: 'All' }].concat(typeOrder.filter(t => types.includes(t)).map(t => ({ v: t, l: TYPE_LABEL[t] }))))}</div>
-      <div class="ai-filter"><span class="ai-flabel">Shopper searched</span>${pills('skind', [{ v: 'all', l: 'All' }, { v: 'branded', l: 'Branded' }, { v: 'nonbranded', l: 'Non-branded' }, { v: 'pages', l: 'Product pages' }])}</div>
+      <div class="ai-filter"><span class="ai-flabel">Shopper searched</span>${pills('skind', [{ v: 'all', l: 'All' }, { v: 'anybrand', l: 'Branded (both)' }, { v: 'branded', l: 'Our brand' }, { v: 'ownpages', l: 'Our pages' }, { v: 'nonbranded', l: 'Generic' }, { v: 'pages', l: 'Other brands’ pages' }])}</div>
     </div>`;
   }
 
@@ -26638,7 +26656,8 @@ window.addEventListener('load', async () => {
         </div>
       </div>
       <div class="${fresh ? '' : 'ai-dim'}" style="margin-top:12px;">${heads ? `<ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.6;">${heads}</ul><div class="ai-small" style="margin-top:6px;">From the latest run, one line per product. Full recommendations are on the Strategy by Product tab.</div>` : '<div class="ai-small">No analysis saved yet for this brand.</div>'}</div>
-      <div class="ai-small" id="ai-run-status" style="margin-top:8px;">The analysis is run by hand so it’s clear who reviewed it. After ${AI_RULES.analysisFreshDays} days it shows “Due for a refresh” and the old text dims.</div>
+      ${lastRun && lastRun.note ? `<div class="ai-small" style="margin-top:8px;">${/^Number check passed/.test(lastRun.note) ? '✓ ' : ''}${escH(lastRun.note)}</div>` : ''}
+      <div class="ai-small" id="ai-run-status" style="margin-top:8px;">The analysis is run by hand so it’s clear who reviewed it. After ${AI_RULES.analysisFreshDays} days it shows “Due for a refresh” and the old text dims. Every number it writes is checked against the data before it’s saved; any line with a number that doesn’t match is left out.</div>
     </div>`;
   }
 
@@ -26650,7 +26669,7 @@ window.addEventListener('load', async () => {
       ${tile('Ad sales', money0(k.sales), `${Math.round(k.orders).toLocaleString()} orders Amazon credits to an ad click within 7 days.`)}
       ${tile('ACoS', pct(k.acos), k.acos != null ? `For every $1 of ad sales, ${Math.round(k.acos)}¢ went to ads. Lower is better.` : 'Needs ad sales to work out.')}
       ${tile('Ad conversion', pct(k.cvr), k.cvr != null ? `Out of 100 ad clicks, about ${Math.round(k.cvr)} became an order.` : 'No ad clicks this period.', '#c2551a')}
-      ${tile('Listing conversion', pct(br.nonAdConv != null ? br.nonAdConv : br.conv), br.nonAdConv != null ? `About ${Math.round(br.nonAdConv)} units per 100 visits that didn’t come from an ad.` : (br.conv != null ? `Units per 100 visits, all traffic.` : 'No business report data for this period.'), '#1c9a6c')}
+      ${tile('Listing conversion', pct(br.conv), br.conv != null ? `Units per 100 sessions, all visits (Business Report, ${nice(R.W.start)} – ${nice(R.W.end)}).${br.nonAdConv != null ? ` Visits not from an ad: about ${pct(br.nonAdConv)}.` : ''}` : 'No business report data for this period.', '#1c9a6c')}
     </div>`;
   }
 
@@ -26662,14 +26681,14 @@ window.addEventListener('load', async () => {
   function kindsHtml(R) {
     if (!R.stTot.clicks) return sectionWrap('1. Who the ads are reaching', '', LABEL_CHIP.nodata + ' <span class="ai-small">No search-term data for this period.</span>');
     const boxes = R.kinds.map(g => `<div class="ai-box">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;"><b>${g.key === 'branded' ? 'Searched for ' + BRAND_LABEL : (g.key === 'nonbranded' ? 'Broad, non-branded searches' : 'On product pages (ASINs)')}</b>${LABEL_CHIP[g.label]}</div>
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;"><b>${KIND_LABEL[g.key]}</b><div class="ai-small">${KIND_HINT[g.key]}</div>${LABEL_CHIP[g.label]}</div>
       <div class="ai-big ${cvrClass(g.label)}">${pct(g.cvr)}</div>
       <div class="ai-small">convert · ${Math.round(g.clicks)} clicks → ${Math.round(g.purch)} orders${g.acos != null ? ' · ACoS ' + Math.round(g.acos) + '%' : ''}</div>
       <div style="display:flex;align-items:center;gap:8px;"><div class="ai-bar ${g.label === 'opp' ? 'opp' : (g.label === 'strong' ? 'good' : '')}"><div style="width:${Math.round(g.spendShare * 100)}%"></div></div></div>
       <div class="ai-small">${Math.round(g.spendShare * 100)}% of spend · ${Math.round(g.orderShare * 100)}% of orders</div>
     </div>`).join('');
     const talk = `<div class="ai-callout info"><b>Talking points for the next ads sync:</b> What are the broad searches meant to do for us (new customers, ranking, awareness)? What result would tell us they’re working? Is there anything on the listing side that would help them convert?</div>`;
-    return sectionWrap('1. Who the ads are reaching', 'Every ad click starts with what the shopper typed (or which product page they were on). Grouping those searches shows which shoppers buy. Branded = contains ' + BRAND_LABEL + ' or one of our product names, or is one of our own product pages.', `<div class="ai-grid">${boxes}</div>${talk}`, [productNote(), `Labels compare each group with ${BRAND_LABEL}’s average ad conversion for these searches (${pct(R.stAvg)}).`].filter(Boolean).join(' '));
+    return sectionWrap('1. Who the ads are reaching', 'Every ad click starts with what the shopper typed (or which product page they were on). Grouping those searches shows which shoppers buy. Branded covers the first two: shoppers who typed ' + BRAND_LABEL + ' or a product name, and our ads shown on our own product pages.', `<div class="ai-grid">${boxes}</div>${talk}`, [productNote(), `Labels compare each group with ${BRAND_LABEL}’s average ad conversion for these searches (${pct(R.stAvg)}).`].filter(Boolean).join(' '));
   }
 
   function placesHtml(R) {
@@ -26689,29 +26708,43 @@ window.addEventListener('load', async () => {
   }
 
   function matrixHtml(R) {
-    if (!R.matrix.length) return sectionWrap('3. Like for like: campaign type × what the shopper searched', '', LABEL_CHIP.nodata);
-    const cellH = c => !c.clicks ? '<td><span class="ai-small">No clicks</span></td>' : `<td><div class="${cvrClass(c.label)}" style="font-size:16px;font-weight:700;">${pct(c.cvr)}</div><div class="ai-small">${Math.round(c.clicks)} clicks · ${Math.round(c.purch)} orders</div>${c.label && c.label !== 'nodata' ? '<div style="margin-top:4px;">' + LABEL_CHIP[c.label] + '</div>' : ''}</td>`;
-    const rows = R.matrix.map(r => `<tr><td><b>${TYPE_LABEL[r.type]}</b><div class="ai-small">${TYPE_HINT[r.type]}</div></td>${r.cells.map(cellH).join('')}<td><div style="font-size:16px;font-weight:700;">${pct(r.cvr)}</div><div class="ai-small">${Math.round(r.clicks)} clicks · ${money0(r.cost)} spend</div></td></tr>`).join('');
-    const strongs = [], opps = [];
-    R.matrix.forEach(r => r.cells.forEach(c => { const d = `${TYPE_LABEL[r.type].toLowerCase()} on ${KIND_LABEL[c.kind].toLowerCase()} searches`; if (c.label === 'strong') strongs.push(`${d} (${pct(c.cvr)})`); if (c.label === 'opp') opps.push(`${d} (${Math.round(c.clicks)} clicks, ${Math.round(c.purch)} orders)`); }));
-    let call = '';
-    if (strongs.length) call += `<div class="ai-callout good"><b>What’s working:</b> ${escH(strongs.join('; '))}.</div>`;
-    if (opps.length) call += `<div class="ai-callout opp"><b>Opportunity:</b> ${escH(opps.join('; '))}.</div>`;
-    return sectionWrap('3. Like for like: campaign type × what the shopper searched', 'Each cell is labeled against its own row’s average, so an auto campaign is compared with auto, not with brand keywords. Campaign types come from how each campaign targets; the ads manager can correct a type below the campaigns table.',
-      `<div style="overflow-x:auto;"><table class="data-table" style="min-width:760px;"><thead><tr><th>Campaign type</th><th>Branded</th><th>Non-branded</th><th>Product pages</th><th>Row average</th></tr></thead><tbody>${rows}</tbody></table></div>${call}`, productNote());
+    const title = '3. Which campaign types work for which shoppers';
+    if (!R.matrix.length) return sectionWrap(title, '', LABEL_CHIP.nodata);
+    const cellH = c => !c.clicks ? '<td><span class="ai-small">—</span></td>' : `<td><div class="${cvrClass(c.label)}" style="font-size:16px;font-weight:700;">${pct(c.cvr)}</div><div class="ai-small">${nOrders(c.purch)} from ${nClicks(c.clicks)}</div>${c.label && c.label !== 'nodata' ? '<div style="margin-top:4px;">' + LABEL_CHIP[c.label] + '</div>' : ''}</td>`;
+    const rows = R.matrix.map(r => `<tr><td><b>${TYPE_LABEL[r.type]}</b><div class="ai-small">${TYPE_HINT[r.type]}</div></td>${r.cells.map(cellH).join('')}<td style="background:var(--bg2);"><div style="font-size:16px;font-weight:700;">${pct(r.cvr)}</div><div class="ai-small">${nOrders(r.purch)} from ${nClicks(r.clicks)} · ${money0(r.cost)}</div></td></tr>`).join('');
+    const totRow = `<tr style="background:var(--bg2);"><td><b>All campaign types</b></td>${R.matrixCols.map(c => `<td>${c.clicks ? `<div style="font-size:16px;font-weight:700;">${pct(c.cvr)}</div><div class="ai-small">${nOrders(c.purch)} from ${nClicks(c.clicks)}</div>` : '<span class="ai-small">—</span>'}</td>`).join('')}<td><div style="font-size:16px;font-weight:700;">${pct(R.stAvg)}</div><div class="ai-small">${nOrders(R.stTot.purch)} from ${nClicks(R.stTot.clicks)}</div></td></tr>`;
+    const head = `<tr><th rowspan="2" style="vertical-align:bottom;">How the campaign targets</th><th colspan="2" style="text-align:center;border-bottom:1px solid rgba(255,255,255,.25);">Branded</th><th colspan="2" style="text-align:center;border-bottom:1px solid rgba(255,255,255,.25);">Not branded</th><th rowspan="2" style="vertical-align:bottom;">All shoppers</th></tr><tr>${KINDS.map(k => `<th>${KIND_LABEL[k]}<div style="font-weight:400;text-transform:none;letter-spacing:0;opacity:.8;">${KIND_HINT[k]}</div></th>`).join('')}</tr>`;
+    // Plain-language takeaways, written from the numbers
+    const lines = [];
+    R.matrix.forEach(r => r.cells.forEach((c, i) => {
+      const col = R.matrixCols[i];
+      if (c.label === 'strong') lines.push(['good', `<b>${TYPE_LABEL[r.type]}</b> converts ${KIND_DESC[c.kind]} at ${pct(c.cvr)} (${Math.round(c.purch)} of ${Math.round(c.clicks)} clicks), above the ${pct(col.cvr)} these shoppers convert at across all campaign types.`]);
+      if (c.label === 'opp') lines.push(['opp', `<b>${TYPE_LABEL[r.type]}</b> reaches ${KIND_DESC[c.kind]} at ${pct(c.cvr)} (${Math.round(c.purch)} of ${Math.round(c.clicks)} clicks, ${money0(c.cost)}), below the ${pct(col.cvr)} the same shoppers convert at through other campaign types. Worth a look together: the targets, the bids, or whether this is the right job for this campaign type.`]);
+    }));
+    const call = lines.length ? lines.map(([cls, t]) => `<div class="ai-callout ${cls}">${t}</div>`).join('') : '<div class="ai-callout info">No cell stands out from the others reaching the same shoppers this period.</div>';
+    const intro = `Every ad click comes from a <b>kind of shopper</b> (the columns) reached by a <b>kind of campaign</b> (the rows). Each number is ad conversion: out of every 100 ad clicks, how many became an order. <b>Read down a column</b> to compare campaign types reaching the same shoppers: that’s the fair comparison, because shoppers who already know ${BRAND_LABEL} always convert far higher than generic shoppers. Labels compare a cell with its column’s “All campaign types” number and need ${AI_RULES.minClicks}+ clicks.`;
+    return sectionWrap(title, intro,
+      `<div style="overflow-x:auto;"><table class="data-table" style="min-width:900px;"><thead>${head}</thead><tbody>${rows}${totRow}</tbody></table></div>${call}`,
+      [productNote(), 'Campaign types come from how each campaign targets (Amazon’s search-term report). The ads manager can correct a type below the campaigns table.'].filter(Boolean).join(' '));
   }
 
   function sameListingHtml(R) {
-    const br = R.kinds.find(g => g.key === 'branded'), nb = R.kinds.find(g => g.key === 'nonbranded');
-    const cards = [];
-    if (br && br.clicks) cards.push(['Shoppers searching ' + BRAND_LABEL, br.cvr, br.label]);
-    if (nb && nb.clicks) cards.push(['Non-branded searches', nb.cvr, nb.label]);
-    R.places.forEach(g => { if (g.clicks) cards.push([g.name + ' ad clicks', g.cvr, g.label]); });
-    if (R.br.nonAdConv != null) cards.push(['Visits not from ads', R.br.nonAdConv, '']);
-    if (!cards.length) return '';
-    return sectionWrap('4. Same listing, different shoppers', 'The same product pages, compared across where shoppers came from. It shows which audiences the listing is already set up to win.',
-      `<div class="ai-grid">${cards.map(c => `<div class="ai-box" style="background:${c[2] === 'opp' ? '#fff6ea' : 'var(--bg)'};border:none;"><div class="ai-flabel">${escH(c[0])}</div><div class="ai-big ${cvrClass(c[2])}">${pct(c[1])}</div></div>`).join('')}</div>
-      <div class="ai-small" style="margin-top:10px;">Reading it: when one source converts much lower than the others on the same page, the audience is usually the first thing to look at together, then the listing and the creative. Visits not from ads count units per visit, Amazon’s way, so read it as “about.”</div>`);
+    const kinds = R.kinds.filter(g => g.clicks);
+    const places = R.places.filter(g => g.clicks);
+    if (!kinds.length && !places.length && R.br.conv == null) return '';
+    const card = (label, sub, val, lab, foot) => `<div class="ai-box" style="background:${lab === 'opp' ? '#fff6ea' : 'var(--bg)'};border:none;"><div class="ai-flabel">${escH(label)}</div>${sub ? `<div class="ai-small" style="margin-top:-2px;">${escH(sub)}</div>` : ''}<div class="ai-big ${cvrClass(lab)}">${pct(val)}</div><div class="ai-small">${foot}</div></div>`;
+    const kindCards = kinds.map(g => card(KIND_LABEL[g.key], KIND_HINT[g.key], g.cvr, g.label, `${nOrders(g.purch)} from ${Math.round(g.clicks)} ad clicks`)).join('');
+    const placeCards = places.map(g => card(g.name, 'where the ad appeared', g.cvr, g.label, `${nOrders(g.orders)} from ${Math.round(g.clicks)} ad clicks`)).join('');
+    const br = R.br;
+    const brCards = (br.conv != null ? card('All visits', 'Business Report', br.conv, '', `${Math.round(br.units).toLocaleString()} units from ${Math.round(br.sessions).toLocaleString()} sessions`) : '')
+      + (br.nonAdConv != null ? card('Visits not from an ad', 'Business Report minus ad clicks', br.nonAdConv, '', `about ${Math.round(br.units - R.k.units).toLocaleString()} units from ${Math.round(br.sessions - R.k.clicks).toLocaleString()} sessions`) : '');
+    const grp = (t, d, html) => html ? `<div style="margin-top:14px;"><div class="ai-flabel" style="color:var(--navy);">${t}</div><div class="ai-small" style="margin-bottom:8px;">${d}</div><div class="ai-grid">${html}</div></div>` : '';
+    return sectionWrap('4. Same product pages, different shoppers',
+      `Every card below is about the same ${BRAND_LABEL} product pages; what changes is how the shopper got there. If a page converts well for one group and poorly for another, the page itself is usually fine and the question is who is being sent to it. ${escH(R.W.label)}, ${nice(R.W.start)} – ${nice(R.W.end)}.`,
+      grp('By what the shopper searched', 'Ad clicks only. Orders per 100 ad clicks.', kindCards)
+      + grp('By where the ad appeared', 'Ad clicks only. Orders per 100 ad clicks.', placeCards)
+      + grp('All page visits (Business Report)', `Units per 100 sessions, the same Business Report numbers as the Overview page (Overview shows calendar months; pick “This month” or “Last month” above to line up with it).`, brCards),
+      'Ad cards count orders per click (Amazon Ads); Business Report cards count units per session (Amazon’s “unit session percentage”). They’re close enough to compare as “about,” not to the decimal.');
   }
 
   function termsHtml(R) {
@@ -26834,7 +26867,10 @@ window.addEventListener('load', async () => {
       const res = await fetch('/api/run-ppc-strategy-analysis', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand: typeof INSIGHTS_BRAND_TAB !== 'undefined' ? INSIGHTS_BRAND_TAB : BRAND }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ('Request failed: ' + res.status));
-      await collabPost('run', { run_by: name, author: name, data_through: S.data.dataThrough, sku_count: data.sku_count || '', status: 'ok' });
+      const nc = data.number_check;
+      const ncNote = !nc ? '' : (nc.passed ? `Number check passed: all ${nc.lines_checked} lines match the data.`
+        : `Number check: ${nc.lines_checked} lines checked; ${nc.lines_removed} bullet${nc.lines_removed === 1 ? '' : 's'} removed${nc.headlines_cleared ? ' and ' + nc.headlines_cleared + ' headline' + (nc.headlines_cleared === 1 ? '' : 's') + ' left blank' : ''} because a number in it isn’t in the data.`);
+      await collabPost('run', { run_by: name, author: name, data_through: S.data.dataThrough, sku_count: data.sku_count || '', status: 'ok', note: ncNote });
       st.textContent = '✓ Done. Reloading…';
       S.data = null; S.loading = null; await window.initAdsInsights(true);
     } catch (e) {
@@ -26896,13 +26932,14 @@ window.addEventListener('load', async () => {
     const kindTxt = R.kinds.filter(g => g.clicks).map(g => `${KIND_LABEL[g.key].toLowerCase()} ${pct(g.cvr)}`).join(', ');
     const placeTxt = R.places.filter(g => g.clicks).map(g => `${g.name.toLowerCase()} ${pct(g.cvr)}`).join(', ');
     const pageGood = (br && br.label === 'strong') || (top && top.label === 'strong');
+    const liveCreatives = (((S.collab || {}).creative) || []).filter(c => c.status === 'Live in ads').length;
     const step = (n, title, q, txt, chipH) => `<div class="ai-step"><div class="ai-flabel" style="color:var(--navy);">Step ${n} · ${title}</div><b>${q}</b><div class="ai-small">${txt}</div><div>${chipH}</div></div>`;
     return `<div class="ppc-card"><h3 class="ai-h2">Where to look together when ad conversion dips</h3><div class="ai-intro">A shared checklist, worked out from the last 30 days of data on every page load. Each step matches a section on the Ads Insights tab.</div>
       <div class="ai-steps">
         ${step(1, 'Audience', 'Who clicked?', kindTxt || 'No search data this period.', st(R.kinds))}<div class="ai-arrow" aria-hidden="true">→</div>
         ${step(2, 'Placement', 'Where did it show?', placeTxt || 'No placement data this period.', st(R.places))}<div class="ai-arrow" aria-hidden="true">→</div>
         ${step(3, 'Product page', 'Does the page convert interested shoppers?', [br && br.clicks ? `brand searches ${pct(br.cvr)}` : '', top && top.clicks ? `top of search ${pct(top.cvr)}` : ''].filter(Boolean).join(', ') || 'Not enough data yet.', pageGood ? chip('strong', 'Looks strong') : chip('early', 'Look together'))}<div class="ai-arrow" aria-hidden="true">→</div>
-        ${step(4, 'Creative', 'Is the ad itself pulling clicks?', R.sbSpend > 0 ? `Video ads ran this period (${money0(R.sbSpend)}).` : 'Results appear once a video runs as an ad. None running this period.', R.sbSpend > 0 ? chip('strong', 'Running') : chip('nodata', 'No data yet'))}
+        ${step(4, 'Creative', 'Is the ad itself pulling clicks?', (R.sbSpend > 0 ? `Video and brand ads ran this period (${money0(R.sbSpend)}).` : 'Results appear once a video runs as an ad. None running this period.') + ` ${liveCreatives} creative${liveCreatives === 1 ? '' : 's'} live in ads in the Creative tracker below.`, R.sbSpend > 0 ? chip('strong', 'Running') : chip('nodata', 'No data yet'))}
       </div></div>`;
   }
 
@@ -26952,6 +26989,138 @@ window.addEventListener('load', async () => {
       </details></div>`;
   }
 
+
+  // ── Creative tracker (sheet: Newderm - Ads Creative Tracker, one tab per brand) ──
+  const CREATIVE_STATUSES = ['Delivered · not in ads yet', 'Live in ads', 'Paused', 'Retired'];
+  const CREATIVE_FORMATS = ['Video', 'Image', 'Custom image (Sponsored Brands)', 'Listing video', 'Other'];
+  const CREATIVE_AD_TYPES = { sbv: 'Sponsored Brands video', sb: 'Sponsored Brands', sd: 'Sponsored Display', sp: 'Sponsored Products', none: 'Not in ads (listing, social, other)' };
+  const CREATIVE_RULES = { minImpressions: 1000 };
+  const splitCamps = v => String(v || '').split('|').map(x => x.trim()).filter(Boolean);
+
+  function adRowsFor(adType) {
+    const D = S.data; if (!D) return [];
+    if (adType === 'sb' || adType === 'sbv') return D.SB;
+    if (adType === 'sd') return D.A.filter(r => String(r.ad_type || '').toLowerCase() === 'sd');
+    if (adType === 'sp') return D.A.filter(r => String(r.ad_type || '').toLowerCase() === 'sp');
+    return [];
+  }
+  function creativeResults(c) {
+    const D = S.data; if (!D) return null;
+    const camps = splitCamps(c.campaigns); if (!camps.length || c.ad_type === 'none') return { state: 'unlinked' };
+    const start = normDate(c.live_date) || normDate(c.delivered_date) || '0000-00-00';
+    const pool = adRowsFor(c.ad_type).filter(r => r.date >= start);
+    const set = new Set(camps.map(x => x.toLowerCase()));
+    const mine = pool.filter(r => set.has(String(r.campaign_name || '').trim().toLowerCase()));
+    if (!mine.length) return { state: 'nodata', start };
+    const t = rows => ({ imp: sum(rows, 'impressions'), clicks: sum(rows, 'clicks'), spend: sum(rows, 'spend'), orders: sum(rows, 'orders'), sales: sum(rows, 'sales') });
+    const m = t(mine), all = t(pool);
+    const ctr = m.imp ? m.clicks / m.imp * 100 : null, avgCtr = all.imp ? all.clicks / all.imp * 100 : null;
+    let label = '';
+    if (m.imp < CREATIVE_RULES.minImpressions) label = 'early';
+    else if (avgCtr && ctr >= avgCtr * AI_RULES.strongX) label = 'strong';
+    else if (avgCtr && ctr < avgCtr * AI_RULES.oppX) label = 'opp';
+    else label = 'inline';
+    const sameAsAll = mine.length === pool.length; // only campaign of its type: nothing to compare against
+    let watched = null;
+    if (c.ad_type === 'sbv' && D.SBV.length) {
+      const v = D.SBV.filter(r => r.date >= start && set.has(String(r.campaign_name || '').trim().toLowerCase()));
+      const vi = sum(v, 'impressions'), vc = sum(v, 'video_complete_views');
+      if (vi) watched = vc / vi * 100;
+    }
+    return { state: 'ok', start, ...m, ctr, avgCtr, cvr: m.clicks ? m.orders / m.clicks * 100 : null, label: sameAsAll ? 'only' : label, watched };
+  }
+
+  function creativesHtml(C) {
+    const list = C.creative || [];
+    const today = new Date();
+    const D = S.data;
+    const shared = {}; // campaign -> creatives linked to it
+    list.forEach(c => splitCamps(c.campaigns).forEach(x => { const k = x.toLowerCase(); (shared[k] = shared[k] || []).push(c.creative_name); }));
+    const counts = CREATIVE_STATUSES.map(st => [st, list.filter(c => (c.status || CREATIVE_STATUSES[0]) === st).length]);
+    const rows = list.map(c => {
+      const st = c.status || CREATIVE_STATUSES[0];
+      const r = creativeResults(c);
+      const typeName = CREATIVE_AD_TYPES[c.ad_type] || '';
+      let res;
+      if (!r || r.state === 'unlinked') res = `<span class="ai-small">${c.ad_type === 'none' ? 'Not running as an ad' : 'Results fill in once it’s linked to an ad campaign'}</span>`;
+      else if (r.state === 'nodata') res = `<span class="ai-small">No ad data yet since ${nice(r.start)}${(c.ad_type === 'sb' || c.ad_type === 'sbv') && !D.SB.length ? ' (Sponsored Brands data starts with the next nightly ads sync)' : ''}</span>`;
+      else {
+        res = `${Math.round(r.imp).toLocaleString()} impressions · ${pct(r.ctr, 2)} click rate · ${Math.round(r.clicks).toLocaleString()} clicks · ${Math.round(r.orders)} orders${r.cvr != null ? ' (' + pct(r.cvr) + ')' : ''} · ${money0(r.spend)} spend${r.watched != null ? ` · ${pct(r.watched)} watched to the end` : ''}`;
+        res += `<div class="ai-small">Since ${nice(r.start)}, for the whole campaign${splitCamps(c.campaigns).some(x => (shared[x.toLowerCase()] || []).length > 1) ? ' (shared with another creative in the same campaign)' : ''}.</div>`;
+      }
+      let cmp = '';
+      if (r && r.state === 'ok') {
+        if (r.label === 'only') cmp = '<span class="ai-small">Only campaign of this type, nothing to compare yet</span>';
+        else cmp = (LABEL_CHIP[r.label] || '') + (r.avgCtr != null ? `<div class="ai-small">Other ${escH(typeName)} ads: ${pct(r.avgCtr, 2)} click rate, same dates</div>` : '');
+      }
+      const days = c.delivered_date && parseYmd(c.delivered_date) ? Math.floor((today - parseYmd(c.delivered_date)) / 86400000) : null;
+      const stCls = st === 'Live in ads' ? 'strong' : (st === 'Retired' ? 'nodata' : 'early');
+      const camps = splitCamps(c.campaigns);
+      return `<tr>
+        <td><b>${escH(c.creative_name)}</b><div class="ai-small">${escH([c.format, c.product, c.made_by ? 'by ' + c.made_by : ''].filter(Boolean).join(' · '))}</div>${c.file_link && /^https?:\/\//i.test(c.file_link) ? `<div class="ai-small"><a href="${escH(c.file_link)}" target="_blank" rel="noopener">Open file ↗</a></div>` : ''}${c.what_it_tests ? `<div class="ai-small" style="margin-top:4px;">Tests: ${escH(c.what_it_tests)}</div>` : ''}</td>
+        <td>${c.delivered_date ? nice(c.delivered_date) : '—'}${days != null && st === CREATIVE_STATUSES[0] ? `<div class="ai-small">${days} day${days === 1 ? '' : 's'} ago</div>` : ''}</td>
+        <td>${chip(stCls, st)}<div class="ai-small">${escH(typeName)}${camps.length ? ' · ' + camps.map(escH).join(', ') : ''}${c.live_date ? ' · live ' + nice(c.live_date) : ''}</div></td>
+        <td>${res}${c.notes ? `<div class="ai-small" style="margin-top:4px;">${escH(c.notes)}</div>` : ''}</td>
+        <td>${cmp}</td>
+        <td><button type="button" class="ai-btn" onclick="window._atEditCreative('${escH(c.id)}')">Edit</button></td></tr>`;
+    }).join('');
+    const campSet = new Set();
+    if (D) { D.A.forEach(r => campSet.add(String(r.campaign_name || '').trim())); D.SB.forEach(r => campSet.add(String(r.campaign_name || '').trim())); }
+    list.forEach(c => splitCamps(c.campaigns).forEach(x => campSet.add(x)));
+    const campList = Array.from(campSet).filter(Boolean).sort();
+    const products = D ? Array.from(new Set(Object.values(D.nameBySku))).sort() : [];
+    return `<div class="ppc-card" id="at-creatives"><h3 class="ai-h2">Creative tracker</h3>
+      <div class="ai-intro">Every image and video the creative team delivers gets a row here. Link it to the ad campaigns it runs in and the results fill in from the ads data on their own, so the creative team can see how their work does. Saved to the “Newderm - Ads Creative Tracker” sheet.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">${counts.map(([st, n]) => `<span class="ai-small" style="border:1px solid var(--border,#e5e5e5);border-radius:999px;padding:3px 10px;">${escH(st)}: <b>${n}</b></span>`).join('')}</div>
+      ${rows ? `<div style="overflow-x:auto;"><table class="data-table" style="min-width:1000px;"><thead><tr><th>Creative</th><th>Delivered</th><th>Where it runs</th><th>Results since it went live</th><th>Click rate vs. same ad type</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="ai-small">No creatives logged yet.</div>'}
+      <div class="ppc-note" style="margin-top:10px;">Click rate is how often people who saw the ad clicked it, the clearest sign of how the creative itself is landing. Orders also depend on the product page, price and reviews. Labels need ${CREATIVE_RULES.minImpressions.toLocaleString()} impressions first; before that it shows “Too early to tell”.</div>
+      <details class="ai-details" id="at-c-details" style="margin-top:12px;"><summary id="at-c-summary">Add a creative</summary>
+        <input type="hidden" id="at-c-id">
+        <div class="ai-form" style="margin-top:10px;">
+          <label>Creative name<input id="at-c-name" class="ai-input" placeholder="e.g. Promote 15s routine video"></label>
+          <label>Format<select id="at-c-format" class="ai-input">${CREATIVE_FORMATS.map(f => `<option>${f}</option>`).join('')}</select></label>
+          <label>Product<select id="at-c-product" class="ai-input"><option value="">Brand-wide / several</option>${products.map(p => `<option>${escH(p)}</option>`).join('')}</select></label>
+          <label>Made by<input id="at-c-madeby" class="ai-input" placeholder="Who made it"></label>
+          <label>Delivered<input id="at-c-delivered" type="date" class="ai-input"></label>
+          <label>File link<input id="at-c-link" class="ai-input" placeholder="Drive, Dropbox or Frame.io link"></label>
+          <label>Where it runs<select id="at-c-adtype" class="ai-input">${Object.entries(CREATIVE_AD_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+          <label>Went live in ads<input id="at-c-live" type="date" class="ai-input"></label>
+          <label>Status<select id="at-c-status" class="ai-input">${CREATIVE_STATUSES.map(x => `<option>${x}</option>`).join('')}</select></label>
+          <label>What it tests (optional)<input id="at-c-tests" class="ai-input" placeholder="e.g. Before/after hook vs. ingredient story"></label>
+          <label>Notes<input id="at-c-notes" class="ai-input" placeholder="Optional"></label>
+        </div>
+        <div class="ai-form" style="margin-top:12px;grid-template-columns:1fr;"><label>Linked ad campaigns<div id="at-c-camps" style="max-height:180px;overflow-y:auto;border:1px solid var(--border,#e5e5e5);border-radius:8px;padding:8px 10px;text-transform:none;letter-spacing:0;font-weight:400;font-size:12.5px;color:var(--text,#222);">${campList.length ? campList.map(x => `<label style="display:flex;flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-weight:400;font-size:12.5px;color:inherit;margin:3px 0;"><input type="checkbox" value="${escH(x)}"> ${escH(x)}</label>`).join('') : '<span class="ai-small">No campaigns in the ads data yet.</span>'}</div><span class="ai-small" style="text-transform:none;letter-spacing:0;font-weight:400;">Sponsored Brands campaigns appear here once the nightly ads sync has pulled them.</span></label></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:10px;"><button type="button" class="ai-btn primary" onclick="window._atSaveCreative()">Save creative</button><span class="ai-small" id="at-c-status-msg"></span></div>
+      </details></div>`;
+  }
+
+  window._atEditCreative = function (id) {
+    const c = ((S.collab || {}).creative || []).find(x => x.id === id); if (!c) return;
+    const set = (k, v) => { const el = document.getElementById(k); if (el) el.value = v || ''; };
+    set('at-c-id', c.id); set('at-c-name', c.creative_name); set('at-c-format', c.format || CREATIVE_FORMATS[0]); set('at-c-product', c.product);
+    set('at-c-madeby', c.made_by); set('at-c-delivered', c.delivered_date); set('at-c-link', c.file_link); set('at-c-adtype', c.ad_type || 'sbv');
+    set('at-c-live', c.live_date); set('at-c-status', c.status || CREATIVE_STATUSES[0]); set('at-c-tests', c.what_it_tests); set('at-c-notes', c.notes);
+    const linked = new Set(splitCamps(c.campaigns));
+    document.querySelectorAll('#at-c-camps input[type=checkbox]').forEach(b => { b.checked = linked.has(b.value); });
+    const d = document.getElementById('at-c-details'); d.open = true; document.getElementById('at-c-summary').textContent = 'Edit creative';
+    d.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  window._atSaveCreative = async function () {
+    const name = needName('at-c-status-msg'); if (!name) return;
+    const g = id => (document.getElementById(id).value || '').trim();
+    const msg = document.getElementById('at-c-status-msg');
+    if (!g('at-c-name')) { msg.textContent = 'Give the creative a name first.'; return; }
+    const camps = Array.from(document.querySelectorAll('#at-c-camps input[type=checkbox]:checked')).map(b => b.value.replace(/\|/g, '/'));
+    let status = g('at-c-status');
+    try {
+      msg.textContent = 'Saving…';
+      await collabPost('creative', { id: g('at-c-id'), creative_name: g('at-c-name'), format: g('at-c-format'), product: g('at-c-product'), made_by: g('at-c-madeby'),
+        delivered_date: g('at-c-delivered'), file_link: g('at-c-link'), ad_type: g('at-c-adtype'), campaigns: camps.join(' | '), live_date: g('at-c-live'),
+        status, what_it_tests: g('at-c-tests'), notes: g('at-c-notes'), author: name });
+      await reloadCollab('at-c-status-msg');
+    } catch (e) { msg.textContent = 'Couldn’t save: ' + e.message; }
+  };
+
   function questionsHtml(C) {
     const qs = (C.question || []);
     const items = qs.map(q => `<div class="ai-q"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><b>${escH(q.question)}</b>${q.status === 'Answered' ? chip('strong', 'Answered') : chip('early', 'Open')}</div>
@@ -26979,6 +27148,7 @@ window.addEventListener('load', async () => {
       ${stepsHtml()}
       ${updateHtml(C)}
       ${testsHtml(C)}
+      ${creativesHtml(C)}
       ${questionsHtml(C)}`;
   }
 
