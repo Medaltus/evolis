@@ -56,12 +56,43 @@ const REPLY_TO = 'reports@medaltus.com';
 const SHEET_CREATIVE_TRACKER = process.env.SHEET_CREATIVE_TRACKER || '1-etP1gUDYWLZMEl6K3LeT2qkZX_v9GqGeC4cIveMVSs';
 const CREATIVE_HEADERS = ['id', 'brand', 'creative_name', 'format', 'product', 'made_by', 'delivered_date', 'file_link', 'ad_type',
   'campaigns', 'live_date', 'status', 'what_it_tests', 'notes', 'author', 'saved_at',
-  'ads_reply', 'ads_replied_at', 'reminder_sent_at'];
+  'ads_reply', 'ads_replied_at', 'reminder_sent_at',
+  // ADDED 2026-12-17 — Amazon Asset Library ID(s) of the matched video/image
+  // (" | "-joined), filled by cron/creative-auto-match.js; lets matching be
+  // exact even if the file is renamed. Appended at the end only.
+  'asset_ids',
+  // ADDED 2026-12-17 — campaigns a WEAK auto-match found (product matches,
+  // name doesn't), " | "-joined, for the dashboard to show as "Found
+  // automatically, confirm?". Never copied into campaigns automatically.
+  'suggested_campaigns'];
+// Fields the dashboard form doesn't send — a dashboard edit carries them over
+// from the creative's previous row so they aren't wiped (see api/ppc-collab.js).
+const CREATIVE_CARRY_FIELDS = ['ads_reply', 'ads_replied_at', 'reminder_sent_at', 'asset_ids', 'suggested_campaigns'];
 const STATUS_DELIVERED = 'Delivered · not in ads yet';
 const STATUS_LIVE = 'Live in ads';
 
 const BRAND_LABEL = { evolis: 'évolis', 'high-on-love': 'High On Love', 'just-bjorn': 'Just Bjorn', skinuva: 'Skinuva' };
 const brandLabel = b => BRAND_LABEL[b] || b;
+
+// Tabs created before a column was added keep their old header row (ensureTab
+// never rewrites it), so writers call this first: it extends row 1 with any
+// missing CREATIVE_HEADERS at the end. Runs once per tab per instance.
+const _headerChecked = new Set();
+async function ensureCreativeHeader(tab, token) {
+  if (_headerChecked.has(tab)) return;
+  const base = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_CREATIVE_TRACKER}/values/`;
+  const r = await fetch(`${base}${encodeURIComponent(`${tab}!1:1`)}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) throw new Error(`reading ${tab} header: ${r.status}`);
+  const have = ((await r.json()).values || [[]])[0] || [];
+  if (have.length < CREATIVE_HEADERS.length && have.every((h, i) => String(h).trim() === CREATIVE_HEADERS[i])) {
+    const w = await fetch(`${base}${encodeURIComponent(`${tab}!A1`)}?valueInputOption=RAW`, {
+      method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ values: [CREATIVE_HEADERS] }),
+    });
+    if (!w.ok) throw new Error(`extending ${tab} header: ${w.status}`);
+  }
+  _headerChecked.add(tab);
+}
 
 function secret() {
   // GOOGLE_PRIVATE_KEY is a last resort for dashboards without CRON_SECRET (it's always set, and secret).
@@ -164,6 +195,7 @@ async function deliverCreativeEmail(c, { reminder = false, test = false, url, br
 }
 
 module.exports = {
-  CREATIVE_EMAILS_ENABLED, CREATIVE_BRANDS, CREATIVE_ADS_TO, CREATIVE_ADS_CC, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, STATUS_LIVE,
+  CREATIVE_EMAILS_ENABLED, CREATIVE_BRANDS, CREATIVE_ADS_TO, CREATIVE_ADS_CC, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, CREATIVE_CARRY_FIELDS, STATUS_DELIVERED, STATUS_LIVE,
+  ensureCreativeHeader,
   brandLabel, creativeTab, linkToken, tokenOk, linkUrl, latestById, sendCreativeEmail, deliverCreativeEmail, emailHtml,
 };

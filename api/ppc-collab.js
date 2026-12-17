@@ -26,7 +26,7 @@
 const crypto = require('crypto');
 const { ensureTab, appendRows, readRows, getSheetsToken } = require('./config/_sheets_client');
 const sheets = require('./config/sheets');
-const { SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, sendCreativeEmail } = require('./_creative-email');
+const { SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, CREATIVE_CARRY_FIELDS, ensureCreativeHeader, sendCreativeEmail } = require('./_creative-email');
 
 const KINDS = {
   creative: {
@@ -118,6 +118,14 @@ module.exports = async function handler(req, res) {
     if (!/^[a-z0-9 _-]{1,60}$/.test(tab)) return res.status(400).json({ error: 'Unexpected brand name' });
     await ensureTab(sid, tab, cfg.headers);
     const token = await getSheetsToken(sid);
+    if (kind === 'creative') {
+      await ensureCreativeHeader(tab, token);
+      // 2026-12-17: the form doesn't send ads_reply / reminder / asset_ids — keep them from the previous row
+      if (!isNew) {
+        const prev = latestById(await readRows(sid, tab).catch(() => [])).find(r => r.id === row.id);
+        if (prev) CREATIVE_CARRY_FIELDS.forEach(f => { if (!clean(row[f]) && clean(prev[f])) row[f] = prev[f]; });
+      }
+    }
     await appendRows(sid, tab, [cfg.headers.map(h => clean(row[h]))], token);
 
     // A NEW creative emails the ads manager (cc) to say where it runs.
