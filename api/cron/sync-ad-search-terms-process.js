@@ -55,6 +55,8 @@ const { ensureTab, readRows, replaceRows }             = require('../config/_she
 const https                                            = require('https');
 const zlib                                             = require('zlib');
 const { sendCronFailureAlert }                         = require('../_alerts');
+const { updateRange }                                  = require('../config/_sheets_client');
+const { adGroupAsins, targetedAsin }                   = require('./_ad-group-asins');
 
 const AD_API_HOST           = 'advertising-api.amazon.com';
 const SHEET_AD_SEARCH_TERMS = process.env.SHEET_AD_SEARCH_TERMS;
@@ -66,6 +68,13 @@ const HEADERS = [
   'impressions', 'clicks', 'ctr', 'cost', 'cpc', 'cpm',
   'purchases', 'sales', 'acos', 'conversion_rate', 'current_bid',
   'last_updated',
+  // ADDED 2026-12-17 per Jaclyn (at the end): Amazon's search-term report has
+  // no ASIN, so advertised_asins = the ASIN(s) the row's ad group advertises
+  // (SP product ads / SB ad creative ASINs; several = comma-separated, the
+  // row's numbers can't be split between them). targeted_asin = the ASIN in
+  // a product-targeting keyword (asin="B0…"), i.e. the product page the ad
+  // was aimed at. Filled for days re-pulled from Dec 2026 on.
+  'campaign_id', 'ad_group_id', 'advertised_asins', 'asin_count', 'targeted_asin',
 ];
 
 // One check per invocation, no sleeping — see header comment.
@@ -199,6 +208,7 @@ module.exports = async (req, res) => {
 
   const token = await getAdToken();
   const metaUpdates = {}; // KEY -> VALUE, applied once at the end
+  let asinMap = null; // loaded once, only when a report is ready to write
   const results = [];
 
   for (const { label, adType } of LABELS) {
@@ -234,7 +244,12 @@ module.exports = async (req, res) => {
         continue; // don't mark processed — retry download next invocation
       }
 
-      const writeResult = await writeRowsForLabel(rows, adType, now, matchBrand);
+      if (!asinMap) {
+        const got = await adGroupAsins(token, profileId);
+        asinMap = got.map;
+        if (got.errors.length) await sendCronFailureAlert(CRON, `ASIN lookup (search terms still written, ASIN columns blank where missing): ${got.errors.join('; ')}`);
+      }
+      const writeResult = await writeRowsForLabel(rows, adType, now, matchBrand, asinMap);
       metaUpdates[`st_processed_${label}`] = 'true';
       results.push({ label, status: 'ok', ...writeResult });
 
@@ -286,7 +301,7 @@ module.exports = async (req, res) => {
 // ── Sheet writing ────────────────────────────────────────────────────────
 
 // matchBrand ADDED 2026-10-06 — passed in by the handler (see there).
-async function writeRowsForLabel(rawRows, adType, now, matchBrand = identifyBrand) {
+async function writeRowsForLabel(rawRows, adType, now, matchBrand = identifyBrand, asinMap = new Map()) {
   const rows = (rawRows || []).map(r => ({ ...r, adType }));
 
   const byBrand = {};
@@ -304,9 +319,12 @@ async function writeRowsForLabel(rawRows, adType, now, matchBrand = identifyBran
   const perBrand = [];
   for (const [tabName, brandRows] of Object.entries(byBrand)) {
     try {
-      const normalized = brandRows.map(row => normalizeRow(row, now)).filter(Boolean);
+      const normalized = brandRows.map(row => normalizeRow(row, now, asinMap)).filter(Boolean);
 
       const token1     = await ensureTab(SHEET_AD_SEARCH_TERMS, tabName, HEADERS);
+      // ensureTab never rewrites an existing header — extend row 1 so the
+      // new columns (added at the end) get their names. (ADDED 2026-12-17)
+      await updateRange(SHEET_AD_SEARCH_TERMS, `${tabName}!A1`, [HEADERS], token1);
       const existing    = await readRows(SHEET_AD_SEARCH_TERMS, tabName);
       const existingObj = existing.map(normalizeExisting);
 
@@ -340,7 +358,7 @@ function normalizeExisting(r) {
   return r;
 }
 
-function normalizeRow(row, now) {
+function normalizeRow(row, now, asinMap = new Map()) {
   const isSP = row.adType === 'SP';
 
   const date = row.date || '';
@@ -379,6 +397,11 @@ function normalizeRow(row, now) {
     purchases, sales: round2(sales), acos, conversion_rate: conversionRate,
     current_bid: row.keywordBid != null ? parseFloat(row.keywordBid) : '',
     last_updated: now,
+    campaign_id:      String(row.campaignId || ''),
+    ad_group_id:      String(row.adGroupId || ''),
+    advertised_asins: (asinMap.get(String(row.adGroupId || '')) || []).join(', '),
+    asin_count:       (asinMap.get(String(row.adGroupId || '')) || []).length || '',
+    targeted_asin:    targetedAsin(isSP ? row.keyword : row.keywordText),
   };
 }
 
