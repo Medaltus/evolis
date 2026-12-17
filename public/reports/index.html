@@ -678,7 +678,20 @@ details.inci-toggle[open] summary::before{content:'▾ ';}
 .ppc-metric-val{font-weight:600;color:var(--navy);}
 .ppc-note{font-size:11.5px;color:var(--muted);margin-top:12px;padding-top:10px;border-top:1px solid var(--border2);line-height:1.65;}
 /* ── Ads Insights + Ads ↔ Brand Team (PPC page) — added 2026-12-17 ── */
-#ppc-insights,#ppc-team{--ai-strong-bg:#dff5ec;--ai-strong-fg:#11684a;--ai-opp-bg:#fff1df;--ai-opp-fg:#7a4a00;--ai-gray-bg:#e8ebf3;--ai-gray-fg:#2a3557;--ai-good:#167a56;--ai-low:#a3540f;}
+#ppc-insights,#ppc-team,#ppc-creatives{--ai-strong-bg:#dff5ec;--ai-strong-fg:#11684a;--ai-opp-bg:#fff1df;--ai-opp-fg:#7a4a00;--ai-gray-bg:#e8ebf3;--ai-gray-fg:#2a3557;--ai-good:#167a56;--ai-low:#a3540f;}
+#ppc-creatives .cr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;margin-top:14px;}
+#ppc-creatives .cr-card{background:#fff;border:1px solid var(--border,#e4e8ef);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;}
+#ppc-creatives .cr-media{display:block;width:100%;height:220px;object-fit:contain;background:#f3f5f9;border-bottom:1px solid var(--border,#e4e8ef);}
+#ppc-creatives .cr-empty{display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px;}
+#ppc-creatives .cr-body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:10px;font-size:12.5px;}
+#ppc-creatives .cr-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;}
+#ppc-creatives .cr-name{font-weight:700;color:var(--navy);font-size:14px;line-height:1.3;word-break:break-word;}
+#ppc-creatives .cr-row{display:grid;grid-template-columns:72px 1fr;gap:8px;line-height:1.5;}
+#ppc-creatives .cr-k{color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;font-weight:600;padding-top:2px;}
+#ppc-creatives .cr-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 10px;}
+#ppc-creatives .cr-stats div{display:flex;flex-direction:column;}
+#ppc-creatives .cr-stats b{font-size:15px;color:var(--navy);}
+#ppc-creatives .cr-stats span{font-size:11px;color:var(--muted);}
 .ai-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px;background:var(--white);border:1px solid var(--border);border-radius:var(--radius);padding:14px 18px;margin-bottom:16px;}
 .ai-filter{display:flex;flex-direction:column;gap:6px;}
 .ai-flabel{font-size:10.5px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;}
@@ -4813,6 +4826,7 @@ Paraben-free · Sulfate-free · Silicone-free · Phthalate-free · Color-safe ·
     <!-- Top-level tabs -->
     <div class="channel-tabs">
       <button class="ch-tab active" onclick="showChannel('ppc','ppc-insights',this)">Ads Insights</button>
+      <button class="ch-tab" onclick="showChannel('ppc','ppc-creatives',this)">Creatives</button>
       <button class="ch-tab" onclick="showChannel('ppc','ppc-team',this)">Ads ↔ Brand Team</button>
       <button class="ch-tab" onclick="showChannel('ppc','ppc-context',this)">Blended Context</button>
       <button class="ch-tab" onclick="showChannel('ppc','ppc-strategy',this)">Strategy by Product</button>
@@ -4834,6 +4848,13 @@ Paraben-free · Sulfate-free · Silicone-free · Phthalate-free · Color-safe ·
          Weekly ads update, test log, questions & ideas. Saved through
          /api/ppc-collab to the SHEET_INSIGHTS workbook (append-only, so the
          history of who saved what is kept). Rendered by window.initAdsTeam(). -->
+    <!-- ── CREATIVES (added 2026-12-17 per Jaclyn) — every Sponsored Brands /
+         Sponsored Display video or image running in ads, from the nightly
+         creatives pull, with results. Rendered by window.initAdsCreatives(). -->
+    <div class="channel-page" id="ppc-creatives">
+      <div id="cr-root"><div class="ppc-card" style="color:var(--muted);">Loading…</div></div>
+    </div>
+
     <div class="channel-page" id="ppc-team">
       <div id="at-root"><div class="ppc-card" style="color:var(--muted);">Loading…</div></div>
     </div>
@@ -5693,6 +5714,7 @@ function showChannel(page, channelId, btn) {
     if (channelId === 'm-fulfillment-cs') window.initMarketingFulfillmentCS();
     if (channelId === 'ppc-insights' && window.initAdsInsights) window.initAdsInsights();
     if (channelId === 'ppc-team' && window.initAdsTeam) window.initAdsTeam();
+    if (channelId === 'ppc-creatives' && window.initAdsCreatives) window.initAdsCreatives();
 
     // Added 2026-08-12 per Jaclyn — shows/hides the shared period-selector
     // row on the Sales page, and swaps which channel's own pill set is
@@ -26276,7 +26298,7 @@ window.addEventListener('load', async () => {
   const BRAND = 'evolis';
   const BRAND_LABEL = 'évolis';
   const ADS_DETAIL_ID = '1IqWkD-bmRktYLmOTBZyW3MWF0Ujo9754eRbHMLpb23c';
-  const ADS_DETAIL_GID = { placement: '260149806', asin: '2010068461', purchased: '429433525' }; // evolis tabs
+  const ADS_DETAIL_GID = { placement: '260149806', asin: '2010068461', purchased: '429433525', creatives: '90284432' }; // evolis tabs
   const ADV_CACHE = { id: '13cN301QZxkEGy6-8LfdzB8zmsHhUKwZqz6lsXKUJcnI', gid: '2032256212' };
   const DAILY_BR = { id: '1QLjUvYg-JR6jQmdFlykypkNarqsZvTCOgA3bFagDlVg', gid: '1788899355' };
   const MASTER = { id: '1NNRTRQxQl2r4XivAvH700CC39p49GD2xfZlyRNqahGA', gid: '164358627' };
@@ -26380,10 +26402,11 @@ window.addEventListener('load', async () => {
   const S = { data: null, filters: { period: 'last30', product: 'all', ctype: 'all', skind: 'all' }, collab: null, loading: null };
 
   async function loadAll() {
-    const [placement, asin, purchased, st, adv, br, master, strat, collab, sbRaw, sbvRaw] = await Promise.all([
+    const [placement, asin, purchased, st, adv, br, master, strat, collab, sbRaw, sbvRaw, crRaw] = await Promise.all([
       csv(ADS_DETAIL_ID, ADS_DETAIL_GID.placement), csv(ADS_DETAIL_ID, ADS_DETAIL_GID.asin), csv(ADS_DETAIL_ID, ADS_DETAIL_GID.purchased),
       csv(ST_ID, ST_GID), csv(ADV_CACHE.id, ADV_CACHE.gid), csv(DAILY_BR.id, DAILY_BR.gid), csv(MASTER.id, MASTER.gid),
       csv(PPC_STRATEGY.id, PPC_STRATEGY.gid), collabGet(), adsTab('sb'), adsTab('sbvideo'),
+      ADS_DETAIL_GID.creatives ? csv(ADS_DETAIL_ID, ADS_DETAIL_GID.creatives) : Promise.resolve([]),
     ]);
     // Product names + brand words (brand name + every évolis product short name, per Jaclyn 2026-12-17)
     const nameByAsin = {}, nameBySku = {}, ownAsins = new Set();
@@ -26439,7 +26462,7 @@ window.addEventListener('load', async () => {
     P.forEach(r => { r._ctype = campaignType(r.campaign_name, r.ad_type); });
     A.forEach(r => { r._ctype = campaignType(r.campaign_name, r.ad_type); r._asin = String(r.asin || '').trim().toUpperCase(); });
     H.forEach(r => { r._ctype = campaignType(r.campaign_name, 'sp'); });
-    return { P, A, H, T, B, SB, SBV, adv, strat, collab, nameByAsin, nameBySku, dataThrough, overrides };
+    return { P, A, H, T, B, SB, SBV, CR: crRaw || [], adv, strat, collab, nameByAsin, nameBySku, dataThrough, overrides };
   }
 
   function windowFor(period, dataThrough) {
@@ -26899,6 +26922,7 @@ window.addEventListener('load', async () => {
         S.data = d; S.collab = d.collab;
         render();
         if (window._atRenderPending) window.initAdsTeam(true);
+        if (window._crRenderPending) window.initAdsCreatives(true);
       } catch (e) {
         console.error('[ads-insights]', e);
         const root = document.getElementById('ai-root'); if (root) root.innerHTML = `<div class="ppc-card">Couldn’t load ads data: ${escH(e.message)}</div>`;
@@ -27061,7 +27085,7 @@ window.addEventListener('load', async () => {
         <td><button type="button" class="ai-btn" onclick="window._atEditCreative('${escH(c.id)}')">Edit</button></td></tr>`;
     }).join('');
     const campSet = new Set();
-    if (D) { D.A.forEach(r => campSet.add(String(r.campaign_name || '').trim())); D.SB.forEach(r => campSet.add(String(r.campaign_name || '').trim())); }
+    if (D) { D.A.forEach(r => campSet.add(String(r.campaign_name || '').trim())); D.SB.forEach(r => campSet.add(String(r.campaign_name || '').trim())); (D.CR || []).forEach(r => campSet.add(String(r.campaign_name || '').trim())); }
     list.forEach(c => splitCamps(c.campaigns).forEach(x => campSet.add(x)));
     const campList = Array.from(campSet).filter(Boolean).sort();
     const products = D ? Array.from(new Set(Object.values(D.nameBySku))).sort() : [];
@@ -27207,6 +27231,211 @@ window.addEventListener('load', async () => {
       await collabPost('question', { id: q.id, question: q.question, asked_by: q.asked_by, for_team: q.for_team, answer: ans, answered_by: name, status: 'Answered', author: name });
       await reloadCollab('at-q-status');
     } catch (e) { const s = document.getElementById('at-q-status'); if (s) s.textContent = 'Couldn’t save: ' + e.message; }
+  };
+
+
+  // ═══════════════════ CREATIVES (what's running in ads) ═══════════════════
+  // Built from the nightly creatives pull (Ads Detail Cache "<brand> creatives":
+  // one row per Sponsored Brands ad / Sponsored Display creative) and grouped by
+  // the video or image it shows. Results: Sponsored Display by ad group (each ad
+  // group usually holds one creative), Sponsored Brands by campaign. Matched to
+  // the creative team's log by asset ID or file name.
+  const CR = { period: 'last30', type: 'all', show: 'live', sort: 'spend' };
+  const normName = v => String(v || '').toLowerCase().replace(/\.(mp4|mov|jpe?g|png|gif|webp)$/i, '').replace(/[^a-z0-9]+/g, '');
+  const firstOf = v => String(v || '').split('|')[0].trim();
+  const isOn = v => /^(enabled|live)$/i.test(String(v || '').trim());
+  const CR_TYPE = { sbv: 'Sponsored Brands video', sb: 'Sponsored Brands', sd: 'Sponsored Display' };
+
+  function creativeGroups() {
+    const D = S.data, rows = D.CR || [];
+    const byKey = {};
+    rows.forEach(r => {
+      const isSB = String(r.ad_type || '').toUpperCase() === 'SB';
+      const vid = firstOf(r.video_asset_ids), img = firstOf(r.image_asset_ids);
+      const key = vid || img || ('ad:' + r.ad_id);
+      const g = byKey[key] = byKey[key] || { key, assetId: vid || img, isVideo: !!vid, name: firstOf(r.video_names) || firstOf(r.image_names) || r.ad_name || 'Unnamed creative',
+        url: firstOf(r.video_urls) || firstOf(r.image_urls), type: isSB ? (vid ? 'sbv' : 'sb') : 'sd', ads: [], headlines: new Set(), asins: new Set(), dates: [] };
+      g.ads.push(r);
+      if (r.headline) g.headlines.add(r.headline);
+      String(r.asins || '').split(/[,|]/).map(x => x.trim().toUpperCase()).filter(Boolean).forEach(a => g.asins.add(a));
+      [r.ad_created, r.asset_uploaded].forEach(d => { d = normDate(d); if (d) g.dates.push(d); });
+    });
+    return Object.values(byKey).map(g => {
+      g.campaigns = [...new Set(g.ads.map(a => String(a.campaign_name || '').trim()).filter(Boolean))];
+      const live = g.ads.filter(a => isOn(a.campaign_state) && (!a.ad_state || isOn(a.ad_state)));
+      const notApproved = g.ads.some(a => /REJECT|DENIED|FAILED/i.test(a.moderation_status || ''));
+      const pending = g.ads.length && g.ads.every(a => /PENDING|REVIEW/i.test(a.moderation_status || ''));
+      const outOfBudget = g.ads.some(a => /OUT_OF_BUDGET/i.test(a.serving_status || ''));
+      g.state = notApproved ? 'notapproved' : (pending ? 'review' : (live.length ? 'live' : 'paused'));
+      g.outOfBudget = outOfBudget;
+      g.anyEnabled = g.ads.some(a => isOn(a.campaign_state));
+      g.created = g.ads.map(a => normDate(a.ad_created)).filter(Boolean).sort()[0] || '';
+      g.uploaded = g.ads.map(a => normDate(a.asset_uploaded)).filter(Boolean).sort()[0] || '';
+      return g;
+    });
+  }
+
+  function crGroupResults(g, W, sharedCount) {
+    const D = S.data;
+    const inW = r => r.date >= W.start && r.date <= W.end;
+    let rows = [], level = '';
+    if (g.type === 'sd') {
+      const pairs = new Set(g.ads.map(a => (String(a.campaign_name || '').trim() + '||' + String(a.ad_group_name || '').trim()).toLowerCase()));
+      rows = D.A.filter(r => String(r.ad_type || '').toLowerCase() === 'sd' && inW(r) && pairs.has((String(r.campaign_name || '').trim() + '||' + String(r.ad_group_name || '').trim()).toLowerCase()));
+      level = 'adgroup';
+    } else {
+      const set = new Set(g.campaigns.map(c => c.toLowerCase()));
+      rows = D.SB.filter(r => inW(r) && set.has(String(r.campaign_name || '').trim().toLowerCase()));
+      level = 'campaign';
+    }
+    const t = { imp: sum(rows, 'impressions'), clicks: sum(rows, 'clicks'), spend: sum(rows, 'spend'), orders: sum(rows, 'orders'), sales: sum(rows, 'sales'), days: new Set(rows.map(r => r.date)).size, level };
+    t.ctr = t.imp ? t.clicks / t.imp * 100 : null; t.cvr = t.clicks ? t.orders / t.clicks * 100 : null; t.acos = t.sales ? t.spend / t.sales * 100 : null;
+    if (g.isVideo && g.type !== 'sd') {
+      const set = new Set(g.campaigns.map(c => c.toLowerCase()));
+      const v = D.SBV.filter(r => inW(r) && set.has(String(r.campaign_name || '').trim().toLowerCase()));
+      const vi = sum(v, 'impressions'), vc = sum(v, 'video_complete_views');
+      t.watched = vi ? vc / vi * 100 : null;
+    }
+    t.shared = sharedCount;
+    return t;
+  }
+
+  function logMatch(g) {
+    const log = (S.collab && S.collab.creative) || [];
+    const n = normName(g.name);
+    return log.find(c => g.assetId && String(c.asset_ids || '').includes(g.assetId))
+      || log.find(c => n && normName(c.creative_name) === n)
+      || log.find(c => { const m = normName(c.creative_name); return n && m.length >= 10 && (n.includes(m) || m.includes(n)); })
+      || null;
+  }
+
+  function crWindow() {
+    const end = parseYmd(S.data.dataThrough) || new Date();
+    if (CR.period === 'all') return { start: '0000-00-00', end: ymd(end), label: 'All available data' };
+    return windowFor(CR.period, S.data.dataThrough);
+  }
+
+  function creativesHtmlView() {
+    const D = S.data;
+    if (!D.CR || !D.CR.length) return `<div class="ppc-card"><h3 class="ai-h2">Creatives in ads</h3>${LABEL_CHIP.nodata} <span class="ai-small">No Sponsored Brands or Sponsored Display creatives found for ${BRAND_LABEL}.</span></div>`;
+    const W = crWindow();
+    let groups = creativeGroups();
+    // how many creatives share each campaign / ad group (results for those are shared)
+    const campCount = {}, agCount = {};
+    groups.forEach(g => { g.campaigns.forEach(c => { campCount[c.toLowerCase()] = (campCount[c.toLowerCase()] || 0) + 1; }); g.ads.forEach(a => { const k = (a.campaign_name + '||' + a.ad_group_name).toLowerCase(); agCount[k] = (agCount[k] || 0) + 1; }); });
+    groups.forEach(g => {
+      const shared = g.type === 'sd' ? Math.max(...g.ads.map(a => agCount[(a.campaign_name + '||' + a.ad_group_name).toLowerCase()] || 1)) : Math.max(...g.campaigns.map(c => campCount[c.toLowerCase()] || 1));
+      g.res = crGroupResults(g, W, shared);
+      g.log = logMatch(g);
+    });
+    // comparison: click rate vs other creatives of the same ad type, same dates
+    const avg = {};
+    ['sbv', 'sb', 'sd'].forEach(t => { const gs = groups.filter(g => g.type === t); const i = gs.reduce((s, g) => s + g.res.imp, 0), c = gs.reduce((s, g) => s + g.res.clicks, 0); avg[t] = { ctr: i ? c / i * 100 : null, n: gs.filter(g => g.res.imp).length }; });
+    groups.forEach(g => {
+      const a = avg[g.type];
+      if (!g.res.imp) g.label = 'nodata';
+      else if (g.res.imp < 1000) g.label = 'early';
+      else if (a.n < 2 || a.ctr == null) g.label = 'only';
+      else if (g.res.ctr >= a.ctr * AI_RULES.strongX) g.label = 'strong';
+      else if (g.res.ctr < a.ctr * AI_RULES.oppX) g.label = 'opp';
+      else g.label = 'inline';
+    });
+    const flagged = g => (g.state === 'review' || g.state === 'notapproved') && g.anyEnabled; // only where the campaign is on
+    const counts = { live: groups.filter(g => g.state === 'live').length, paused: groups.filter(g => g.state === 'paused' || ((g.state === 'review' || g.state === 'notapproved') && !g.anyEnabled)).length, review: groups.filter(flagged).length };
+    const unlogged = groups.filter(g => !g.log && g.state === 'live').length;
+    const log = (S.collab && S.collab.creative) || [];
+    const waiting = log.filter(c => (c.status || '').startsWith('Delivered') && !groups.some(g => g.log && g.log.id === c.id));
+    let list = groups.filter(g => (CR.type === 'all' || g.type === CR.type) && (CR.show === 'all' || g.state === 'live' || flagged(g)));
+    const sorters = { spend: (a, b) => b.res.spend - a.res.spend, ctr: (a, b) => (b.res.ctr || -1) - (a.res.ctr || -1), newest: (a, b) => String(b.created || b.uploaded).localeCompare(String(a.created || a.uploaded)) };
+    list.sort(sorters[CR.sort] || sorters.spend);
+    const pills = (key, opts) => `<div class="ai-pills" role="group">` + opts.map(o => `<button type="button" class="ai-pill${CR[key] === o.v ? ' active' : ''}" onclick="window._crSet('${key}','${o.v}')">${escH(o.l)}</button>`).join('') + `</div>`;
+    const stateChip = g => g.state === 'live' ? chip('strong', g.outOfBudget ? 'Live · out of budget' : 'Live') : g.state === 'paused' ? chip('nodata', 'Paused') : g.state === 'review' ? chip('early', 'In review') : chip('opp', 'Not approved');
+    const prodNames = g => [...g.asins].map(a => D.nameByAsin[a] || a).slice(0, 4);
+    const card = g => {
+      const r = g.res, typeName = CR_TYPE[g.type];
+      const media = g.url ? (g.isVideo
+        ? `<video class="cr-media" src="${escH(g.url)}" preload="metadata" controls muted playsinline></video>`
+        : `<img class="cr-media" src="${escH(g.url)}" alt="${escH(g.name)}" loading="lazy">`) : '<div class="cr-media cr-empty">No preview</div>';
+      const since = g.created ? 'Ads created ' + nice(g.created) : (g.uploaded ? 'Uploaded ' + nice(g.uploaded) : '');
+      const where = g.type === 'sd'
+        ? g.ads.map(a => `${escH(a.campaign_name)} <span class="ai-small">› ${escH(a.ad_group_name)}</span>`).join('<br>')
+        : g.campaigns.map(escH).join('<br>');
+      const results = !r.imp ? `<div class="ai-small">No ad data for these dates yet.</div>`
+        : `<div class="cr-stats">
+            <div><b>${Math.round(r.imp).toLocaleString()}</b><span>impressions</span></div>
+            <div><b>${pct(r.ctr, 2)}</b><span>click rate</span></div>
+            <div><b>${Math.round(r.clicks).toLocaleString()}</b><span>clicks</span></div>
+            <div><b>${Math.round(r.orders).toLocaleString()}</b><span>orders${r.cvr != null ? ' · ' + pct(r.cvr) : ''}</span></div>
+            <div><b>${money0(r.spend)}</b><span>spend${r.acos != null ? ' · ' + Math.round(r.acos) + '% ACoS' : ''}</span></div>
+            ${r.watched != null ? `<div><b>${pct(r.watched)}</b><span>watched to the end</span></div>` : ''}
+          </div>
+          <div class="ai-small" style="margin-top:6px;">${r.level === 'adgroup' ? 'Results for its ad group' : 'Results for its campaign' + (g.campaigns.length > 1 ? 's combined' : '')}${r.shared > 1 ? ', which also run' + (r.shared === 2 ? 's another creative' : ' other creatives') : ''}.</div>`;
+      const cmp = g.label === 'only' ? '<span class="ai-small">Only one ' + escH(typeName) + ' creative with results, so nothing to compare yet</span>'
+        : g.label && g.label !== 'nodata' ? `${LABEL_CHIP[g.label] || ''} <span class="ai-small">click rate vs. other ${escH(typeName)} creatives (${pct(avg[g.type].ctr, 2)}), same dates</span>` : '';
+      const logLine = g.log
+        ? `<div class="ai-small">From the creative log: ${escH([g.log.made_by ? 'made by ' + g.log.made_by : '', g.log.delivered_date ? 'delivered ' + nice(g.log.delivered_date) : ''].filter(Boolean).join(', ') || 'logged')}${g.log.what_it_tests ? ' · tests: ' + escH(g.log.what_it_tests) : ''} · <a href="#" onclick="window._crEditLog('${escH(g.log.id)}');return false;">Edit</a></div>`
+        : `<div class="ai-small">Not in the creative log yet · <a href="#" onclick="window._crAddLog('${escH(g.key)}');return false;">Add details</a></div>`;
+      return `<div class="cr-card">
+        ${media}
+        <div class="cr-body">
+          <div class="cr-top"><div><div class="cr-name">${escH(g.name.replace(/\.(mp4|mov|jpe?g|png|gif|webp)$/i, ''))}</div>
+            <div class="ai-small">${escH(typeName)}${since ? ' · ' + since : ''}${g.headlines.size ? ' · “' + escH([...g.headlines][0]) + '”' : ''}</div></div>${stateChip(g)}</div>
+          <div class="cr-row"><span class="cr-k">Runs in</span><div>${where || '—'}</div></div>
+          ${g.asins.size ? `<div class="cr-row"><span class="cr-k">Promotes</span><div>${prodNames(g).map(escH).join(', ')}${g.asins.size > 4 ? ' +' + (g.asins.size - 4) + ' more' : ''}</div></div>` : ''}
+          <div class="cr-row"><span class="cr-k">Results</span><div>${results}${cmp ? `<div style="margin-top:6px;">${cmp}</div>` : ''}</div></div>
+          ${logLine}
+        </div>
+      </div>`;
+    };
+    const waitingHtml = waiting.length ? `<div class="ppc-card"><h3 class="ai-h2">Delivered, not seen in ads yet</h3><div class="ai-intro">From the creative log. These show up above, with results, once they're running in a Sponsored Brands or Sponsored Display ad.</div>
+      <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.8;">${waiting.map(c => `<li><b>${escH(c.creative_name)}</b> <span class="ai-small">${escH([c.format, c.product, c.delivered_date ? 'delivered ' + nice(c.delivered_date) : ''].filter(Boolean).join(' · '))}</span></li>`).join('')}</ul></div>` : '';
+    return `<div class="ai-small" style="margin-bottom:10px;">${BRAND_LABEL} · Sponsored Brands and Sponsored Display creatives · ${escH(W.label)}${CR.period !== 'all' ? ` (${nice(W.start)} – ${nice(W.end)})` : ''}</div>
+      <div class="ai-filters">
+        <div class="ai-filter"><span class="ai-flabel">Period</span>${pills('period', [{ v: 'last30', l: 'Last 30 days' }, { v: 'mtd', l: 'This month' }, { v: 'lastmonth', l: 'Last month' }, { v: 'all', l: 'All available' }])}</div>
+        <div class="ai-filter"><span class="ai-flabel">Ad type</span>${pills('type', [{ v: 'all', l: 'All' }, { v: 'sbv', l: 'Brands video' }, { v: 'sb', l: 'Brands' }, { v: 'sd', l: 'Display' }])}</div>
+        <div class="ai-filter"><span class="ai-flabel">Show</span>${pills('show', [{ v: 'live', l: 'Running' }, { v: 'all', l: 'Include paused' }])}</div>
+        <div class="ai-filter"><span class="ai-flabel">Sort</span>${pills('sort', [{ v: 'spend', l: 'Spend' }, { v: 'ctr', l: 'Click rate' }, { v: 'newest', l: 'Newest' }])}</div>
+      </div>
+      <div class="ai-kpis">
+        <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">Running now</div><div class="kpi-value" style="font-size:26px;">${counts.live}</div><div class="ai-small">${groups.filter(g => g.state === 'live' && g.type === 'sbv').length} Brands video · ${groups.filter(g => g.state === 'live' && g.type === 'sb').length} Brands · ${groups.filter(g => g.state === 'live' && g.type === 'sd').length} Display</div></div>
+        <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">Paused</div><div class="kpi-value" style="font-size:26px;">${counts.paused}</div><div class="ai-small">Not currently serving</div></div>
+        <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">In review / not approved</div><div class="kpi-value" style="font-size:26px;">${counts.review}</div><div class="ai-small">In campaigns that are on</div></div>
+        <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">Running, not in the log</div><div class="kpi-value" style="font-size:26px;">${unlogged}</div><div class="ai-small">Add who made it and when it was delivered</div></div>
+      </div>
+      ${list.length ? `<div class="cr-grid">${list.map(card).join('')}</div>` : '<div class="ppc-card ai-small">No creatives match these filters.</div>'}
+      ${waitingHtml}
+      <div class="ppc-note" style="margin-top:12px;">Click rate is how often people who saw the ad clicked it, the clearest read on the creative itself. Labels compare each creative with others of the same ad type over the same dates and need 1,000 impressions first.</div>`;
+  }
+
+  function renderCreatives() {
+    const root = document.getElementById('cr-root'); if (!root) return;
+    if (!S.data) { window._crRenderPending = true; root.innerHTML = '<div class="ppc-card" style="color:var(--muted);">Loading…</div>'; return; }
+    window._crRenderPending = false;
+    try { root.innerHTML = creativesHtmlView(); }
+    catch (e) { console.error('[creatives]', e); root.innerHTML = `<div class="ppc-card">Couldn’t build the creatives view: ${escH(e.message)}</div>`; }
+  }
+  window._crSet = function (k, v) { CR[k] = v; renderCreatives(); };
+  function goTeamCreativeForm() {
+    const b = [...document.querySelectorAll('#page-ppc .ch-tab')].find(x => x.textContent.includes('Brand Team'));
+    if (typeof showChannel === 'function') showChannel('ppc', 'ppc-team', b);
+    renderTeam();
+  }
+  window._crEditLog = function (id) { goTeamCreativeForm(); setTimeout(() => window._atEditCreative(id), 50); };
+  window._crAddLog = function (key) {
+    const g = creativeGroups().find(x => x.key === key); if (!g) return;
+    goTeamCreativeForm();
+    setTimeout(() => {
+      const set = (k, v) => { const el = document.getElementById(k); if (el) el.value = v || ''; };
+      set('at-c-id', ''); set('at-c-name', g.name.replace(/\.(mp4|mov|jpe?g|png|gif|webp)$/i, '')); set('at-c-format', g.isVideo ? 'Video' : 'Image');
+      set('at-c-adtype', g.type); set('at-c-live', g.created || g.uploaded); set('at-c-status', 'Live in ads'); set('at-c-link', '');
+      const names = new Set(g.campaigns);
+      document.querySelectorAll('#at-c-camps input[type=checkbox]').forEach(b => { b.checked = names.has(b.value); });
+      const d = document.getElementById('at-c-details'); if (d) { d.open = true; document.getElementById('at-c-summary').textContent = 'Add details for this creative'; d.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    }, 50);
+  };
+  window.initAdsCreatives = function (force) {
+    if (!S.data) { window._crRenderPending = true; window.initAdsInsights(); }
+    renderCreatives();
   };
 
   window.initAdsTeam = function (force) {
