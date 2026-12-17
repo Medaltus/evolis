@@ -692,6 +692,10 @@ details.inci-toggle[open] summary::before{content:'▾ ';}
 #ppc-creatives .cr-stats div{display:flex;flex-direction:column;}
 #ppc-creatives .cr-stats b{font-size:15px;color:var(--navy);}
 #ppc-creatives .cr-stats span{font-size:11px;color:var(--muted);}
+#cr-modal.cr-modal{display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,20,60,.45);align-items:flex-start;justify-content:center;padding:6vh 16px;overflow-y:auto;}
+#cr-modal.cr-modal.open{display:flex;}
+#cr-modal .cr-modal-box{background:#fff;border-radius:12px;max-width:720px;width:100%;padding:20px 22px 22px;box-shadow:0 10px 40px rgba(0,20,60,.25);}
+#cr-modal .cr-modal-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;}
 .ai-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px;background:var(--white);border:1px solid var(--border);border-radius:var(--radius);padding:14px 18px;margin-bottom:16px;}
 .ai-filter{display:flex;flex-direction:column;gap:6px;}
 .ai-flabel{font-size:10.5px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;}
@@ -27323,6 +27327,16 @@ window.addEventListener('load', async () => {
     // how many creatives share each campaign / ad group (results for those are shared)
     const campCount = {}, agCount = {};
     groups.forEach(g => { g.campaigns.forEach(c => { campCount[c.toLowerCase()] = (campCount[c.toLowerCase()] || 0) + 1; }); g.ads.forEach(a => { const k = (a.campaign_name + '||' + a.ad_group_name).toLowerCase(); agCount[k] = (agCount[k] || 0) + 1; }); });
+    // "On, but not serving": campaign is on, yet no impressions in the latest 14 days of data
+    // (only judged where we have that ad type's data, and not for brand-new creatives).
+    const end = parseYmd(D.dataThrough) || new Date();
+    const W14 = { start: ymd(new Date(end.getFullYear(), end.getMonth(), end.getDate() - 13)), end: ymd(end) };
+    groups.forEach(g => {
+      if (g.state !== 'live') return;
+      const haveData = g.type === 'sd' ? D.A.some(r => String(r.ad_type || '').toLowerCase() === 'sd') : D.SB.length > 0;
+      const started = g.created || g.uploaded;
+      if (haveData && started && started < W14.start && !crGroupResults(g, W14, 1).imp) g.state = 'idle';
+    });
     groups.forEach(g => {
       const shared = g.type === 'sd' ? Math.max(...g.ads.map(a => agCount[(a.campaign_name + '||' + a.ad_group_name).toLowerCase()] || 1)) : Math.max(...g.campaigns.map(c => campCount[c.toLowerCase()] || 1));
       g.res = crGroupResults(g, W, shared);
@@ -27341,7 +27355,7 @@ window.addEventListener('load', async () => {
       else g.label = 'inline';
     });
     const flagged = g => (g.state === 'review' || g.state === 'notapproved') && g.anyEnabled; // only where the campaign is on
-    const counts = { live: groups.filter(g => g.state === 'live').length, paused: groups.filter(g => g.state === 'paused' || ((g.state === 'review' || g.state === 'notapproved') && !g.anyEnabled)).length, review: groups.filter(flagged).length };
+    const counts = { live: groups.filter(g => g.state === 'live').length, paused: groups.filter(g => g.state === 'paused' || g.state === 'idle' || ((g.state === 'review' || g.state === 'notapproved') && !g.anyEnabled)).length, review: groups.filter(flagged).length };
     const unlogged = groups.filter(g => !g.log && g.state === 'live').length;
     const log = (S.collab && S.collab.creative) || [];
     const waiting = log.filter(c => (c.status || '').startsWith('Delivered') && !groups.some(g => g.log && g.log.id === c.id));
@@ -27349,7 +27363,7 @@ window.addEventListener('load', async () => {
     const sorters = { spend: (a, b) => b.res.spend - a.res.spend, ctr: (a, b) => (b.res.ctr || -1) - (a.res.ctr || -1), newest: (a, b) => String(b.created || b.uploaded).localeCompare(String(a.created || a.uploaded)) };
     list.sort(sorters[CR.sort] || sorters.spend);
     const pills = (key, opts) => `<div class="ai-pills" role="group">` + opts.map(o => `<button type="button" class="ai-pill${CR[key] === o.v ? ' active' : ''}" onclick="window._crSet('${key}','${o.v}')">${escH(o.l)}</button>`).join('') + `</div>`;
-    const stateChip = g => g.state === 'live' ? chip('strong', g.outOfBudget ? 'Live · out of budget' : 'Live') : g.state === 'paused' ? chip('nodata', 'Paused') : g.state === 'review' ? chip('early', 'In review') : chip('opp', 'Not approved');
+    const stateChip = g => g.state === 'live' ? chip('strong', g.outOfBudget ? 'Live · out of budget' : 'Live') : g.state === 'paused' ? chip('nodata', 'Paused') : g.state === 'idle' ? chip('nodata', 'On · no recent impressions') : g.state === 'review' ? chip('early', 'In review') : chip('opp', 'Not approved');
     const prodNames = g => [...g.asins].map(a => D.nameByAsin[a] || a).slice(0, 4);
     const card = g => {
       const r = g.res, typeName = CR_TYPE[g.type];
@@ -27373,8 +27387,8 @@ window.addEventListener('load', async () => {
       const cmp = g.label === 'only' ? '<span class="ai-small">Only one ' + escH(typeName) + ' creative with results, so nothing to compare yet</span>'
         : g.label && g.label !== 'nodata' ? `${LABEL_CHIP[g.label] || ''} <span class="ai-small">click rate vs. other ${escH(typeName)} creatives (${pct(avg[g.type].ctr, 2)}), same dates</span>` : '';
       const logLine = g.log
-        ? `<div class="ai-small">From the creative log: ${escH([g.log.made_by ? 'made by ' + g.log.made_by : '', g.log.delivered_date ? 'delivered ' + nice(g.log.delivered_date) : ''].filter(Boolean).join(', ') || 'logged')}${g.log.what_it_tests ? ' · tests: ' + escH(g.log.what_it_tests) : ''} · <a href="#" onclick="window._crEditLog('${escH(g.log.id)}');return false;">Edit</a></div>`
-        : `<div class="ai-small">Not in the creative log yet · <a href="#" onclick="window._crAddLog('${escH(g.key)}');return false;">Add details</a></div>`;
+        ? `<div class="ai-small">From the creative log: ${escH([g.log.made_by ? 'made by ' + g.log.made_by : '', g.log.delivered_date ? 'delivered ' + nice(g.log.delivered_date) : ''].filter(Boolean).join(', ') || 'logged')}${g.log.what_it_tests ? ' · tests: ' + escH(g.log.what_it_tests) : ''} · <a href="#" onclick="window._crOpen('${escH(g.key)}','${escH(g.log.id)}');return false;">Edit</a></div>`
+        : `<div class="ai-small">Not in the creative log yet · <a href="#" onclick="window._crOpen('${escH(g.key)}','');return false;">Add details</a></div>`;
       return `<div class="cr-card">
         ${media}
         <div class="cr-body">
@@ -27398,7 +27412,7 @@ window.addEventListener('load', async () => {
       </div>
       <div class="ai-kpis">
         <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">Running now</div><div class="kpi-value" style="font-size:26px;">${counts.live}</div><div class="ai-small">${groups.filter(g => g.state === 'live' && g.type === 'sbv').length} Brands video · ${groups.filter(g => g.state === 'live' && g.type === 'sb').length} Brands · ${groups.filter(g => g.state === 'live' && g.type === 'sd').length} Display</div></div>
-        <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">Paused</div><div class="kpi-value" style="font-size:26px;">${counts.paused}</div><div class="ai-small">Not currently serving</div></div>
+        <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">Not serving</div><div class="kpi-value" style="font-size:26px;">${counts.paused}</div><div class="ai-small">Paused, or on with no impressions in the last 14 days</div></div>
         <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">In review / not approved</div><div class="kpi-value" style="font-size:26px;">${counts.review}</div><div class="ai-small">In campaigns that are on</div></div>
         <div class="ai-kpi"><div class="kpi-label" style="margin-bottom:6px;">Running, not in the log</div><div class="kpi-value" style="font-size:26px;">${unlogged}</div><div class="ai-small">Add who made it and when it was delivered</div></div>
       </div>
@@ -27415,24 +27429,78 @@ window.addEventListener('load', async () => {
     catch (e) { console.error('[creatives]', e); root.innerHTML = `<div class="ppc-card">Couldn’t build the creatives view: ${escH(e.message)}</div>`; }
   }
   window._crSet = function (k, v) { CR[k] = v; renderCreatives(); };
-  function goTeamCreativeForm() {
-    const b = [...document.querySelectorAll('#page-ppc .ch-tab')].find(x => x.textContent.includes('Brand Team'));
-    if (typeof showChannel === 'function') showChannel('ppc', 'ppc-team', b);
-    renderTeam();
+  // ── Add / edit the creative team's details in a pop-up, right from the card ──
+  function crModalEl() {
+    let el = document.getElementById('cr-modal');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'cr-modal'; el.className = 'cr-modal'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-labelledby', 'cr-m-title');
+    el.addEventListener('click', e => { if (e.target === el) window._crClose(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && el.classList.contains('open')) window._crClose(); });
+    document.body.appendChild(el);
+    return el;
   }
-  window._crEditLog = function (id) { goTeamCreativeForm(); setTimeout(() => window._atEditCreative(id), 50); };
-  window._crAddLog = function (key) {
+  window._crClose = function () { const el = document.getElementById('cr-modal'); if (el) { el.classList.remove('open'); el.innerHTML = ''; } };
+  window._crOpen = function (key, logId) {
     const g = creativeGroups().find(x => x.key === key); if (!g) return;
-    goTeamCreativeForm();
-    setTimeout(() => {
-      const set = (k, v) => { const el = document.getElementById(k); if (el) el.value = v || ''; };
-      set('at-c-id', ''); set('at-c-name', g.name.replace(/\.(mp4|mov|jpe?g|png|gif|webp)$/i, '')); set('at-c-format', g.isVideo ? 'Video' : 'Image');
-      set('at-c-adtype', g.type); set('at-c-live', g.created || g.uploaded); set('at-c-status', 'Live in ads'); set('at-c-link', '');
-      const names = new Set(g.campaigns);
-      document.querySelectorAll('#at-c-camps input[type=checkbox]').forEach(b => { b.checked = names.has(b.value); });
-      const d = document.getElementById('at-c-details'); if (d) { d.open = true; document.getElementById('at-c-summary').textContent = 'Add details for this creative'; d.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-    }, 50);
+    const log = logId ? (((S.collab || {}).creative || []).find(c => c.id === logId) || null) : null;
+    const D = S.data;
+    const products = Array.from(new Set(Object.values(D.nameBySku))).sort();
+    const guessProduct = log ? log.product : ([...g.asins].map(a => D.nameByAsin[a]).filter(Boolean)[0] || '');
+    const v = (k, d) => escH(log && log[k] != null && log[k] !== '' ? log[k] : (d || ''));
+    const cleanName = g.name.replace(/\.(mp4|mov|jpe?g|png|gif|webp)$/i, '');
+    const el = crModalEl();
+    el.innerHTML = `<div class="cr-modal-box">
+      <div class="cr-modal-head"><div><div class="ai-flabel">${log ? 'Edit creative details' : 'Add to the creative log'}</div><h3 class="ai-h2" id="cr-m-title" style="margin:2px 0 0;">${escH(cleanName)}</h3>
+        <div class="ai-small">${escH(CR_TYPE[g.type])} · ${escH(g.campaigns.join(', '))}</div></div>
+        <button type="button" class="ai-btn" onclick="window._crClose()" aria-label="Close">✕</button></div>
+      <input type="hidden" id="cr-m-key" value="${escH(key)}"><input type="hidden" id="cr-m-id" value="${escH(log ? log.id : '')}">
+      <div class="ai-form" style="margin-top:14px;">
+        <label>Creative name<input id="cr-m-name" class="ai-input" value="${v('creative_name', cleanName)}"></label>
+        <label>Made by<input id="cr-m-madeby" class="ai-input" value="${v('made_by')}" placeholder="Who made it"></label>
+        <label>Delivered<input id="cr-m-delivered" type="date" class="ai-input" value="${v('delivered_date')}"></label>
+        <label>Product<select id="cr-m-product" class="ai-input"><option value="">Brand-wide / several</option>${products.map(p => `<option${p === guessProduct ? ' selected' : ''}>${escH(p)}</option>`).join('')}</select></label>
+        <label>Original file link<input id="cr-m-link" class="ai-input" value="${v('file_link')}" placeholder="Drive, Dropbox or Frame.io link"></label>
+        <label>What it tests (optional)<input id="cr-m-tests" class="ai-input" value="${v('what_it_tests')}" placeholder="e.g. Before/after hook vs. ingredient story"></label>
+        <label style="grid-column:1/-1;">Notes<input id="cr-m-notes" class="ai-input" value="${v('notes')}" placeholder="Optional"></label>
+        <label>Your name<input id="cr-m-author" class="ai-input" value="${escH(getName())}" autocomplete="name"></label>
+      </div>
+      <div class="ai-small" style="margin-top:10px;">Where it runs, the ad type and the go-live date come from Amazon and are saved with it.</div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:14px;"><button type="button" class="ai-btn primary" onclick="window._crSave()">Save</button><button type="button" class="ai-btn" onclick="window._crClose()">Cancel</button><span class="ai-small" id="cr-m-msg" role="status"></span></div>
+    </div>`;
+    el.classList.add('open');
+    setTimeout(() => { const f = document.getElementById(log ? 'cr-m-madeby' : 'cr-m-madeby'); if (f) f.focus(); }, 30);
   };
+  window._crSave = async function () {
+    const g$ = id => (document.getElementById(id).value || '').trim();
+    const msg = document.getElementById('cr-m-msg');
+    const author = g$('cr-m-author');
+    if (!author) { msg.textContent = 'Add your name first.'; document.getElementById('cr-m-author').focus(); return; }
+    if (!g$('cr-m-name')) { msg.textContent = 'Give the creative a name.'; return; }
+    setName(author);
+    const g = creativeGroups().find(x => x.key === g$('cr-m-key'));
+    const logId = g$('cr-m-id');
+    const prev = logId ? (((S.collab || {}).creative || []).find(c => c.id === logId) || {}) : {};
+    const row = Object.assign({}, prev, {
+      id: logId, creative_name: g$('cr-m-name'), made_by: g$('cr-m-madeby'), delivered_date: g$('cr-m-delivered'), product: g$('cr-m-product'),
+      file_link: g$('cr-m-link'), what_it_tests: g$('cr-m-tests'), notes: g$('cr-m-notes'), author,
+    });
+    if (g) { // fill what Amazon tells us, without overwriting anything already set
+      if (!row.format) row.format = g.isVideo ? 'Video' : 'Image';
+      if (!row.ad_type) row.ad_type = g.type;
+      if (!row.campaigns) row.campaigns = g.campaigns.map(c => c.replace(/\|/g, '/')).join(' | ');
+      if (!row.live_date) row.live_date = g.created || g.uploaded || '';
+      if (!row.status || String(row.status).startsWith('Delivered')) row.status = g.state === 'live' ? 'Live in ads' : (row.status || 'Paused');
+    }
+    delete row.saved_at; delete row.brand;
+    try {
+      msg.textContent = 'Saving…';
+      await collabPost('creative', row);
+      S.collab = await collabGet(); if (S.data) S.data.collab = S.collab;
+      window._crClose(); renderCreatives();
+    } catch (e) { msg.textContent = 'Couldn’t save: ' + e.message; }
+  };
+
   window.initAdsCreatives = function (force) {
     if (!S.data) { window._crRenderPending = true; window.initAdsInsights(); }
     renderCreatives();
