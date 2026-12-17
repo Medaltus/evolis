@@ -302,18 +302,20 @@ function firstUploaded(ids, A) {
 }
 
 function parseAsset(id, body) {
-  const info = body.assetInfo || body;
-  const versions = body.assetVersionList || body.versions || [];
-  const v = versions[versions.length - 1] || versions[0] || {};
-  const loc = v.storageLocationUrls || {};
+  const g = body.assetGlobal || body.assetInfo || {};
+  const versions = body.assetVersionList || [];
+  const v = versions[versions.length - 1] || {};
   const meta = v.fileMetadata || {};
-  const name = (info.names && info.names[0]) || info.name || v.name || v.fileName || '';
+  const loc = v.storageLocationUrls || {};
   return {
-    asset_id: id, name,
-    type: info.assetType || info.mediaType || '',
-    url: loc.defaultUrl || loc.processedUrls?.[0] || (loc.processedUrls && Object.values(loc.processedUrls)[0]) || v.url || '',
-    uploaded: toIso(info.creationTime || info.createdTime || info.createdAt || v.creationTime || v.createdTime),
-    width: meta.width || '', height: meta.height || '', duration_sec: meta.durationInSeconds || meta.duration || '',
+    asset_id: id,
+    name: v.name || (g.names && g.names[0]) || '',
+    type: g.assetType || '',
+    url: v.url || loc.defaultUrl || (v.assetFiles && v.assetFiles.defaultUrl) || '',
+    uploaded: toIso(v.creationTime),
+    width: meta.resolutionWidth || meta.width || '',
+    height: meta.resolutionHeight || meta.height || '',
+    duration_sec: meta.durationInSeconds || '',
     checked_at: new Date().toISOString(),
   };
 }
