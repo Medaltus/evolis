@@ -13,7 +13,7 @@
 const { readRows } = require('./config/_sheets_client');
 const { SHEET_ADS_DETAIL } = require('./cron/_ads-detail-common');
 
-const ALLOWED_TABS = new Set(['sb', 'sbvideo']);
+const ALLOWED_TABS = new Set(['sb', 'sbvideo', 'sb ads', 'sd creatives', 'targeting']); // + creative results & targeting (2026-12-17)
 const MAX_DAYS = 400;
 
 module.exports = async function handler(req, res) {
