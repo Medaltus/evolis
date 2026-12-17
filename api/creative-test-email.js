@@ -15,13 +15,14 @@
  */
 const crypto = require('crypto');
 const { ensureTab, appendRows, getSheetsToken } = require('./config/_sheets_client');
-const { CREATIVE_BRANDS, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, creativeTab, sendCreativeEmail } = require('./_creative-email');
+const { CREATIVE_EMAILS_ENABLED, CREATIVE_BRANDS, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, creativeTab, sendCreativeEmail } = require('./_creative-email');
 
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   // Only this dashboard's own brand(s) — anything else is refused, so no stray test tabs.
   const brand = String(req.query.brand || CREATIVE_BRANDS[0]).trim().toLowerCase();
   if (!CREATIVE_BRANDS.includes(brand)) return res.status(400).json({ error: `brand must be one of: ${CREATIVE_BRANDS.join(', ')}` });
+  if (!CREATIVE_EMAILS_ENABLED) return res.status(200).json({ ok: false, skipped: 'creative emails are turned off' });
   const reminder = req.query.reminder === '1';
   try {
     const now = new Date();

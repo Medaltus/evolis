@@ -11,7 +11,7 @@
  */
 const { ensureTab, appendRows, readRows, getSheetsToken } = require('../config/_sheets_client');
 const {
-  CREATIVE_BRANDS, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_LIVE, latestById, sendCreativeEmail,
+  CREATIVE_EMAILS_ENABLED, CREATIVE_BRANDS, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_LIVE, latestById, sendCreativeEmail,
 } = require('../_creative-email');
 // Dashboards without the shared alert helper just log failures.
 let sendCronFailureAlert;
@@ -26,6 +26,7 @@ module.exports = async function handler(req, res) {
     ? req.headers.authorization === `Bearer ${process.env.CRON_SECRET}`
     : /^vercel-cron\//.test(String(req.headers['user-agent'] || ''));
   if (!okAuth) return res.status(401).json({ error: 'Unauthorized' });
+  if (!CREATIVE_EMAILS_ENABLED) return res.status(200).json({ ok: true, skipped: 'creative emails are turned off' });
   const days = Number.isFinite(+req.query.days) && req.query.days !== '' ? +req.query.days : 7;
   const dryRun = req.query.dryRun === '1' || req.query.dryRun === 'true';
   const cutoff = new Date(Date.now() - days * 864e5).toISOString();
