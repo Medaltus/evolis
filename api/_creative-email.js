@@ -23,9 +23,18 @@
  */
 const crypto = require('crypto');
 
-// Who the ads loop emails (Jaclyn, 2026-12-17).
-const CREATIVE_ADS_TO = ['sdeavies@medaltus.com'];
+// Who the ads loop emails — set ONLY here, on the évolis project, for every
+// brand dashboard (other dashboards send through /api/creative-notify).
+// Jaclyn, 2026-12-17: while this is being fine-tuned, send to Jaclyn and cc
+// Michelle. The ads manager (sdeavies@medaltus.com) gets added once it's final.
+const CREATIVE_ADS_TO = ['jsonberg@medaltus.com'];
 const CREATIVE_ADS_CC = ['mgallagher@medaltus.com'];
+const TEST_TO = ['jsonberg@medaltus.com'];
+
+// Other brand dashboards set this to 'https://evolis.medaltus.com/api/creative-notify'
+// so their emails go out through évolis's Resend setup and évolis's recipient list.
+// Empty on évolis itself (it sends directly).
+const CREATIVE_EMAIL_RELAY = '';
 
 const FROM_EMAIL = process.env.FROM_EMAIL || 'reports@medaltus.com';
 const REPLY_TO = 'reports@medaltus.com';
@@ -81,9 +90,9 @@ function niceDate(s) {
   return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
-function emailHtml(c, { reminder, test }) {
-  const brand = brandLabel(c.brand);
-  const url = linkUrl(c.brand, c.id, test);
+function emailHtml(c, { reminder, test, url: urlIn, brand_label }) {
+  const brand = brand_label || brandLabel(c.brand);
+  const url = urlIn || linkUrl(c.brand, c.id, test);
   const row = (k, v) => v ? `<tr><td style="padding:6px 0;font-size:12px;color:#6B7BA2;width:120px;vertical-align:top;">${k}</td><td style="padding:6px 0;font-size:14px;color:#001F60;">${v}</td></tr>` : '';
   const intro = reminder
     ? `Last week this creative wasn’t running in ads yet. When it goes live, could you let us know where it’s running? It takes about a minute.`
@@ -110,13 +119,29 @@ function emailHtml(c, { reminder, test }) {
 </td></tr></table></body></html>`;
 }
 
-async function sendCreativeEmail(c, { reminder = false, test = false, to = CREATIVE_ADS_TO, cc = CREATIVE_ADS_CC } = {}) {
+// Sends the new-creative (or follow-up) email. On évolis this goes straight
+// to Resend; on any other dashboard (CREATIVE_EMAIL_RELAY set) it's handed
+// to évolis's /api/creative-notify, which picks the recipients.
+async function sendCreativeEmail(c, { reminder = false, test = false, url = '', brand_label = '' } = {}) {
+  const link = url || linkUrl(c.brand, c.id, test);
+  if (CREATIVE_EMAIL_RELAY) {
+    const r = await fetch(CREATIVE_EMAIL_RELAY, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ brand: c.brand, brand_label: brand_label || brandLabel(c.brand), creative: c, link_url: link, reminder, test }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`creative-notify ${r.status}: ${j.error || ''}`);
+    return true;
+  }
+  return deliverCreativeEmail(c, { reminder, test, url: link, brand_label });
+}
+
+async function deliverCreativeEmail(c, { reminder = false, test = false, url, brand_label = '' } = {}) {
   if (!process.env.ALERTS_API_KEY) throw new Error('ALERTS_API_KEY is not set');
-  const subject = `${test ? '[TEST] ' : ''}${reminder ? 'Follow-up: ' : ''}New ${brandLabel(c.brand)} creative: where is it running? (${c.creative_name})`;
+  const to = test ? TEST_TO : CREATIVE_ADS_TO, cc = test ? [] : CREATIVE_ADS_CC;
+  const subject = `${test ? '[TEST] ' : ''}${reminder ? 'Follow-up: ' : ''}New ${brand_label || brandLabel(c.brand)} creative: where is it running? (${c.creative_name})`;
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.ALERTS_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: `Medaltus Reports <${FROM_EMAIL}>`, reply_to: REPLY_TO, to, ...(cc && cc.length ? { cc } : {}), subject, html: emailHtml(c, { reminder, test }) }),
+    body: JSON.stringify({ from: `Medaltus Reports <${FROM_EMAIL}>`, reply_to: REPLY_TO, to, ...(cc && cc.length ? { cc } : {}), subject, html: emailHtml(c, { reminder, test, url, brand_label }) }),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`Resend ${res.status}: ${text.slice(0, 300)}`);
@@ -126,5 +151,5 @@ async function sendCreativeEmail(c, { reminder = false, test = false, to = CREAT
 
 module.exports = {
   CREATIVE_ADS_TO, CREATIVE_ADS_CC, SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, STATUS_LIVE,
-  brandLabel, creativeTab, linkToken, tokenOk, linkUrl, latestById, sendCreativeEmail, emailHtml,
+  brandLabel, creativeTab, linkToken, tokenOk, linkUrl, latestById, sendCreativeEmail, deliverCreativeEmail, emailHtml,
 };

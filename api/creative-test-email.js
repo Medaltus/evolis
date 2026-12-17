@@ -10,13 +10,11 @@
  * The link in it opens the real one-screen page with real campaigns;
  * answers are saved to the test tab only.
  *   ?reminder=1 sends the one-week follow-up version instead.
- * Recipients are fixed here, so this endpoint can't email anyone else.
+ * Test emails only ever go to TEST_TO in _creative-email.js.
  */
 const crypto = require('crypto');
 const { ensureTab, appendRows, getSheetsToken } = require('./config/_sheets_client');
 const { SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, STATUS_DELIVERED, creativeTab, sendCreativeEmail } = require('./_creative-email');
-
-const TEST_TO = ['jsonberg@medaltus.com'];
 
 module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -36,8 +34,8 @@ module.exports = async function handler(req, res) {
     await ensureTab(SHEET_CREATIVE_TRACKER, tab, CREATIVE_HEADERS);
     const token = await getSheetsToken(SHEET_CREATIVE_TRACKER);
     await appendRows(SHEET_CREATIVE_TRACKER, tab, [CREATIVE_HEADERS.map(h => String(row[h] ?? ''))], token);
-    await sendCreativeEmail(row, { reminder, test: true, to: TEST_TO, cc: [] });
-    return res.status(200).json({ ok: true, sent_to: TEST_TO, reminder, id: row.id });
+    await sendCreativeEmail(row, { reminder, test: true });
+    return res.status(200).json({ ok: true, sent_to: 'test recipient (see _creative-email.js TEST_TO)', reminder, id: row.id });
   } catch (err) {
     console.error('[creative-test-email]', err);
     return res.status(500).json({ error: err.message });
