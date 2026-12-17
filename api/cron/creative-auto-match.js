@@ -29,7 +29,7 @@
  *
  * Params: ?dryRun=1 (log only) · ?brand=just-bjorn · ?id=<creative id> ·
  *         ?test=1 (use the "<brand> test" tabs instead)
- * Schedule: daily, after sync-ad-creatives.
+ * Schedule: daily 45 6 * * * UTC (~1:45 AM ET), after sync-ad-creatives (6:10 / 6:25).
  */
 const { ensureTab, appendRows, readRows, getSheetsToken } = require('../config/_sheets_client');
 const { sendCronFailureAlert } = require('../_alerts');
