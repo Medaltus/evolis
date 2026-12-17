@@ -26730,19 +26730,22 @@ window.addEventListener('load', async () => {
     const kinds = R.kinds.filter(g => g.clicks);
     const places = R.places.filter(g => g.clicks);
     if (!kinds.length && !places.length && R.br.conv == null) return '';
-    const card = (label, sub, val, lab, foot) => `<div class="ai-box" style="background:${lab === 'opp' ? '#fff6ea' : 'var(--bg)'};border:none;"><div class="ai-flabel">${escH(label)}</div>${sub ? `<div class="ai-small" style="margin-top:-2px;">${escH(sub)}</div>` : ''}<div class="ai-big ${cvrClass(lab)}">${pct(val)}</div><div class="ai-small">${foot}</div></div>`;
-    const kindCards = kinds.map(g => card(KIND_LABEL[g.key], KIND_HINT[g.key], g.cvr, g.label, `${nOrders(g.purch)} from ${Math.round(g.clicks)} ad clicks`)).join('');
-    const placeCards = places.map(g => card(g.name, 'where the ad appeared', g.cvr, g.label, `${nOrders(g.orders)} from ${Math.round(g.clicks)} ad clicks`)).join('');
-    const br = R.br;
-    const brCards = (br.conv != null ? card('All visits', 'Business Report', br.conv, '', `${Math.round(br.units).toLocaleString()} units from ${Math.round(br.sessions).toLocaleString()} sessions`) : '')
-      + (br.nonAdConv != null ? card('Visits not from an ad', 'Business Report minus ad clicks', br.nonAdConv, '', `about ${Math.round(br.units - R.k.units).toLocaleString()} units from ${Math.round(br.sessions - R.k.clicks).toLocaleString()} sessions`) : '');
+    const card = (label, sub, val, lab, foot, kpi) => `<div class="ai-box" style="background:${lab === 'opp' ? '#fff6ea' : 'var(--bg)'};border:none;"><div class="ai-flabel">${escH(label)}</div>${sub ? `<div class="ai-small" style="margin-top:-2px;">${escH(sub)}</div>` : ''}<div class="ai-big ${cvrClass(lab)}">${pct(val)}</div><div class="ai-small" style="font-weight:600;">${kpi}</div><div class="ai-small">${foot}</div></div>`;
+    const AD = 'Ad conversion rate', LS = 'Conversion rate (units per session)';
+    const kindCards = kinds.map(g => card(KIND_LABEL[g.key], KIND_HINT[g.key], g.cvr, g.label, `${nOrders(g.purch)} from ${Math.round(g.clicks)} ad clicks`, AD)).join('');
+    const placeCards = places.map(g => card(g.name, 'where the ad appeared', g.cvr, g.label, `${nOrders(g.orders)} from ${Math.round(g.clicks)} ad clicks`, AD)).join('');
+    const br = R.br, k = R.k;
+    const adUnitConv = k.clicks ? k.units / k.clicks * 100 : null;
+    const brCards = (br.conv != null ? card('All visits', 'every session in the Business Report', br.conv, '', `${Math.round(br.units).toLocaleString()} units from ${Math.round(br.sessions).toLocaleString()} sessions`, LS) : '')
+      + (adUnitConv != null ? card('Visits from an ad', 'ad clicks', adUnitConv, '', `${Math.round(k.units).toLocaleString()} units from ${Math.round(k.clicks).toLocaleString()} ad clicks`, LS) : '')
+      + (br.nonAdConv != null ? card('Visits not from an ad', 'all sessions minus ad clicks', br.nonAdConv, '', `about ${Math.round(br.units - k.units).toLocaleString()} units from ${Math.round(br.sessions - k.clicks).toLocaleString()} sessions`, LS) : '');
     const grp = (t, d, html) => html ? `<div style="margin-top:14px;"><div class="ai-flabel" style="color:var(--navy);">${t}</div><div class="ai-small" style="margin-bottom:8px;">${d}</div><div class="ai-grid">${html}</div></div>` : '';
     return sectionWrap('4. Same product pages, different shoppers',
-      `Every card below is about the same ${BRAND_LABEL} product pages; what changes is how the shopper got there. If a page converts well for one group and poorly for another, the page itself is usually fine and the question is who is being sent to it. ${escH(R.W.label)}, ${nice(R.W.start)} – ${nice(R.W.end)}.`,
-      grp('By what the shopper searched', 'Ad clicks only. Orders per 100 ad clicks.', kindCards)
-      + grp('By where the ad appeared', 'Ad clicks only. Orders per 100 ad clicks.', placeCards)
-      + grp('All page visits (Business Report)', `Units per 100 sessions, the same Business Report numbers as the Overview page (Overview shows calendar months; pick “This month” or “Last month” above to line up with it).`, brCards),
-      'Ad cards count orders per click (Amazon Ads); Business Report cards count units per session (Amazon’s “unit session percentage”). They’re close enough to compare as “about,” not to the decimal.');
+      `<b>Every number here is a conversion rate</b>: out of every 100 visits to ${BRAND_LABEL}’s product pages, how many turned into a purchase. The pages are the same in every card; what changes is how the shopper got there. If the pages convert well for one group and poorly for another, the pages are usually fine and the question is who is being sent to them. ${escH(R.W.label)}, ${nice(R.W.start)} – ${nice(R.W.end)}.`,
+      grp('Ad visits, by what the shopper searched', 'Ad conversion rate: orders per 100 ad clicks.', kindCards)
+      + grp('Ad visits, by where the ad appeared', 'Ad conversion rate: orders per 100 ad clicks.', placeCards)
+      + grp('All visits vs. ad visits vs. other visits', `Conversion rate: units per 100 sessions, Amazon’s Business Report measure, the same one as the Overview page. The Overview shows calendar months; pick “This month” or “Last month” above to line up with it.`, brCards),
+      'The first two rows count orders per ad click. The last row counts units per session for all three cards, so they compare evenly with each other.');
   }
 
   function termsHtml(R) {
