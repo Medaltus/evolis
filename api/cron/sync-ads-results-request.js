@@ -6,6 +6,7 @@
  *                 creative-level report)
  *   sbAds       → "<brand> sb ads"       (SB results by ad, creative joined)
  *   sbTargeting + sdTargeting → "<brand> targeting"
+ *   sbPurchasedProduct → "<brand> sb purchased" (products bought after an SB ad)
  * Same engine as sync-ads-detail-request.js (last 31 days daily, ?account=hol,
  * ?start&end backfill ≤ 31 days) but its own report list and its own
  * _meta_results / _meta_results_hol tab, so it never blocks the detail pull.

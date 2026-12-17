@@ -38,6 +38,12 @@
  *                        sb / sd). SP targeting + SB search terms already
  *                        live in the Ad Search Terms Cache; SD has no
  *                        search-term report.
+ *   "<brand> sb purchased" ADDED 2026-12-17 — which products were BOUGHT
+ *                        after a Sponsored Brands ad (SB ads show a brand /
+ *                        several products, so they aren't tied to one ASIN).
+ *                        attribution_type: Promoted = a product shown in the
+ *                        ad; Brand Halo = another product from the brand.
+ *                        14-day attribution, by campaign × ad group × day.
  *
  * Orders = purchases (SP 7-day attribution, same window as the monthly ad
  * summary; SD purchases). cvr = orders ÷ clicks × 100.
@@ -71,6 +77,9 @@ const HEADERS = {
     'creative_type', 'headline', 'creative_names', 'asset_ids',
     'impressions', 'viewable_impressions', 'clicks', 'spend', 'orders', 'sales', 'units', 'ntb_orders',
     'video_5s_views', 'video_complete_views', 'ctr', 'cvr', 'acos', 'cpc', 'last_updated'],
+  'sb purchased': ['date', 'ad_type', 'campaign_name', 'campaign_id', 'ad_group_name', 'ad_group_id',
+    'purchased_asin', 'product_name', 'attribution_type', 'orders', 'sales', 'units', 'ntb_orders', 'ntb_sales',
+    'last_updated'],
   targeting: ['date', 'ad_type', 'campaign_name', 'campaign_id', 'ad_group_name', 'ad_group_id', 'target_id',
     'targeting', 'match_type', 'targeting_type', 'impressions', 'clicks', 'spend', 'orders', 'sales', 'units',
     'ctr', 'cvr', 'acos', 'cpc', 'last_updated'],
@@ -98,6 +107,10 @@ const RESULT_REPORTS = [
     groupBy: ['targeting'],
     columns: ['date', 'campaignName', 'campaignId', 'adGroupName', 'adGroupId', 'targetingId', 'targetingExpression',
       'targetingText', 'impressions', 'clicks', 'cost', 'purchases', 'sales', 'unitsSold'] },
+  { label: 'sb_purchased', tab: 'sb purchased', adType: 'sb', reportTypeId: 'sbPurchasedProduct', adProduct: 'SPONSORED_BRANDS',
+    groupBy: ['purchasedAsin'],
+    columns: ['date', 'campaignName', 'campaignId', 'adGroupName', 'adGroupId', 'purchasedAsin', 'productName',
+      'attributionType', 'orders14d', 'sales14d', 'unitsSold14d', 'newToBrandPurchases14d', 'newToBrandSales14d'] },
 ];
 
 // "<brand> creatives" rows → lookups by SD ad group and by SB ad ID.
@@ -165,6 +178,11 @@ const pct = (a, b) => (n(b) > 0 ? r2((n(a) / n(b)) * 100) : '');
 
 // Raw Amazon row → sheet row (array in HEADERS[tab] order)
 function toSheetRow(rep, r, now, lookup) {
+  if (rep.tab === 'sb purchased') {
+    return [r.date, rep.adType, r.campaignName, String(r.campaignId || ''), r.adGroupName || '', String(r.adGroupId || ''),
+      r.purchasedAsin || '', r.productName || '', r.attributionType || '', n(r.orders14d), r2(r.sales14d),
+      n(r.unitsSold14d), n(r.newToBrandPurchases14d), r2(r.newToBrandSales14d), now];
+  }
   if (rep.tab === 'sd creatives' || rep.tab === 'sb ads' || rep.tab === 'targeting') {
     const spend = n(r.cost), sales = n(r.sales), orders = n(r.purchases), clicks = n(r.clicks), impr = n(r.impressions);
     const tail = [pct(clicks, impr), pct(orders, clicks), pct(spend, sales), clicks ? r2(spend / clicks) : '', now];
