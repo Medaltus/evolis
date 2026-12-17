@@ -262,6 +262,14 @@
       "schedule": "40,55 4-5 * * *"
     },
     {
+      "path": "/api/cron/sync-ad-creatives",
+      "schedule": "10 6 * * *"
+    },
+    {
+      "path": "/api/cron/sync-ad-creatives?account=hol",
+      "schedule": "25 6 * * *"
+    },
+    {
       "path": "/api/cron/sync-advertising-process-ca",
       "schedule": "35 4 * * *"
     },

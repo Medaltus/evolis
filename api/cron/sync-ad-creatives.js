@@ -14,7 +14,7 @@
  *
  * Params: ?account=hol (default NewDerm) · ?debug=1 returns raw samples of
  * each Amazon response instead of writing.
- * Schedule: daily.
+ * Schedule: daily 10 6 * * * (NewDerm) and 25 6 * * * (HOL) UTC — ~1:10 / 1:25 AM ET.
  */
 
 const { getAdToken } = require('../_spauth');
