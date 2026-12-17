@@ -38,6 +38,7 @@ body{margin:0;background:var(--bg);color:var(--navy);font-family:'GT Walsheim',A
 .camp .m{font-size:12px;color:var(--muted);}
 .tag{display:inline-block;background:#dff5ec;color:#11684a;border-radius:999px;font-size:11px;padding:1px 8px;margin-right:4px;font-weight:500;}
 .more{font-size:12px;color:var(--muted);padding:8px 12px;}
+textarea{font:inherit;font-size:14px;color:var(--navy);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-height:64px;resize:vertical;margin-top:10px;}
 .types{display:flex;flex-wrap:wrap;gap:8px;}
 .types label{border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;cursor:pointer;}
 .types input{display:none;}
@@ -105,7 +106,9 @@ button:disabled{opacity:.5;cursor:default;}
       (already ? '<div class="msg" style="margin-bottom:16px;">Already marked as running. You can update it below.</div>' : '') +
       '<div class="q"><label class="t">Which campaign is it in?</label><div class="hint">Pick one or more. Likeliest first.</div>' +
         (d.campaigns.length ? '<div class="camps" id="camps">' + d.campaigns.map(campRow).join('') + (extra > 0 ? '<div class="more"><a href="#" id="showall" style="color:inherit">Show all ' + d.campaigns.length + ' campaigns</a></div>' : '') + '</div>'
-          : '<div class="msg">No campaigns found in the ads data yet. If it just launched, it will show up after tonight’s ads sync.</div>') + '</div>' +
+          : '<div class="msg">No campaigns found in the ads data yet. New campaigns show up after the nightly ads sync.</div>') +
+        '<label class="hint" for="othercamps" style="display:block;margin-top:12px;">Not in the list? New campaigns appear after the nightly ads sync. Paste the campaign name(s) here, one per line, exactly as they appear in Amazon Ads.</label>' +
+        '<textarea id="othercamps" placeholder="e.g. Brand - SB - Video - Hero">' + esc(linked.filter(function (n) { return !d.campaigns.some(function (k) { return k.name === n; }); }).join('\n')) + '</textarea></div>' +
       '<div class="q"><label class="t">Where does it run?</label><div class="types" id="types">' + types + '</div></div>' +
       '<div class="q"><label class="t" for="live">When did it go live?</label><input type="date" id="live" max="' + today() + '" value="' + esc(c.live_date || '') + '"></div>' +
       '<div class="actions"><button class="primary" id="save">Save</button><button class="ghost" id="notyet">Not running yet</button><span class="msg" id="msg"></span></div>';
@@ -132,6 +135,8 @@ button:disabled{opacity:.5;cursor:default;}
     var payload = { brand: P.brand, id: P.id, t: P.t, test: P.test, action: action };
     if (action === 'live') {
       payload.campaigns = Array.prototype.map.call(document.querySelectorAll('#camps input:checked'), function (b) { return b.value; });
+      var typed = (document.getElementById('othercamps') || { value: '' }).value.split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean);
+      typed.forEach(function (x) { if (payload.campaigns.indexOf(x) < 0) payload.campaigns.push(x); });
       var at = document.querySelector('#types input:checked'); payload.ad_type = at ? at.value : '';
       payload.live_date = document.getElementById('live').value;
       var miss = [!payload.campaigns.length ? 'a campaign' : '', !payload.ad_type ? 'where it runs' : '', !payload.live_date ? 'the date it went live' : ''].filter(Boolean);
