@@ -30,7 +30,7 @@ const HEADERS = ['ad_type', 'campaign_name', 'campaign_id', 'campaign_state', 'a
   'ad_id', 'ad_name', 'ad_state', 'serving_status', 'creative_type', 'headline', 'asins', 'landing_page',
   'video_names', 'video_urls', 'video_asset_ids', 'image_names', 'image_urls', 'image_asset_ids',
   'logo_name', 'logo_url', 'logo_asset_id', 'moderation_status', 'moderation_details',
-  'creative_updated', 'asset_uploaded', 'last_updated'];
+  'ad_created', 'creative_version', 'creative_updated', 'asset_uploaded', 'last_updated'];
 const ASSET_HEADERS = ['asset_id', 'name', 'type', 'url', 'uploaded', 'width', 'height', 'duration_sec', 'checked_at'];
 
 module.exports = async (req, res) => {
@@ -77,7 +77,7 @@ module.exports = async (req, res) => {
           'application/vnd.sbAdCreativeResource.v4+json', 'application/vnd.sbListCreativesRequest.v4+json');
       }
       const anyAssetId = findAssetIds(sampleSbAd)[0] || findAssetIds(sdCreatives[0])[0];
-      if (anyAssetId) asset = await api('GET', `/assets?assetId=${encodeURIComponent(anyAssetId)}`, null, 'application/vnd.assetsresource.v1+json');
+      if (anyAssetId) asset = await api('GET', assetPath(anyAssetId), null, 'application/vnd.assetsresource.v1+json');
       return res.status(200).json({
         account, counts: { sbCampaigns: sbCampaigns.length, sbAdGroups: sbAdGroups.length, sbAds: sbAds.length,
           sdCampaigns: sdCampaigns.length, sdAdGroups: sdAdGroups.length, sdCreatives: sdCreatives.length },
@@ -102,17 +102,17 @@ module.exports = async (req, res) => {
     sdCreatives.forEach(c => findAssetIds(c).forEach(id => wanted.add(id)));
     let looked = 0, assetErrors = 0;
     for (const id of wanted) {
-      if (assets.has(id)) continue;
+      if (assets.has(baseId(id))) continue;
       if (Date.now() - started > TIME_BUDGET_MS - 60_000) break; // leave time to write; next run continues
-      const r = await api('GET', `/assets?assetId=${encodeURIComponent(id)}`, null, 'application/vnd.assetsresource.v1+json');
+      const r = await api('GET', assetPath(id), null, 'application/vnd.assetsresource.v1+json');
       looked++;
       if (r.status !== 200 || !r.body) { assetErrors++; continue; }
-      assets.set(id, parseAsset(id, r.body));
+      assets.set(baseId(id), parseAsset(baseId(id), r.body));
       await sleep(300);
     }
     if (looked) await replaceRows(SHEET_ADS_DETAIL, '_assets', ASSET_HEADERS,
       [...assets.values()].map(a => ASSET_HEADERS.map(h => a[h] ?? '')), assetTok);
-    const A = id => assets.get(id) || {};
+    const A = id => assets.get(baseId(id)) || {};
 
     // ── SB creative versions (moderation + dates), one call per ad ───────
     const sbVersion = new Map();
@@ -145,15 +145,17 @@ module.exports = async (req, res) => {
       add(camp.name, {
         ad_type: 'SB', campaign_name: camp.name, campaign_id: ad.campaignId, campaign_state: camp.state,
         ad_group_name: ag.name, ad_group_id: ad.adGroupId, ad_id: ad.adId, ad_name: ad.name, ad_state: ad.state,
-        serving_status: (ad.servingStatus || ad.status || ''),
+        serving_status: (ad.extendedData && ad.extendedData.servingStatus) || ad.servingStatus || '',
         creative_type: cr.type || ver.creativeType || '',
         headline: cr.headline || '',
         asins: [...new Set([...(cr.asins || []), ...((cr.subpages || []).map(s => s.asin)), ...(((ad.landingPage || {}).asins) || [])].filter(Boolean))].join(', '),
         landing_page: (ad.landingPage && (ad.landingPage.url || ad.landingPage.pageType)) || '',
-        ...assetCols(ids, A),
-        moderation_status: (ver.creativeStatus && ver.creativeStatus.status) || '',
-        moderation_details: ((ver.creativeStatus && ver.creativeStatus.statusDetails) || []).map(d => d.description || d.code || JSON.stringify(d)).join(' | ').slice(0, 500),
-        creative_updated: toIso(ver.lastUpdateDate || ver.lastUpdatedDate || ad.lastUpdateDate || ad.extendedData?.lastUpdateDate),
+        ...assetCols(ids, A, urlsFromCreative(cr)),
+        moderation_status: (typeof ver.creativeStatus === 'string' ? ver.creativeStatus : ver.creativeStatus?.status) || cr.creativeStatus || '',
+        moderation_details: (Array.isArray(ver.creativeStatus?.statusDetails) ? ver.creativeStatus.statusDetails.map(d => d.description || d.code).join(' | ') : ((ad.extendedData && ad.extendedData.servingStatusDetails) || []).join(' | ')).slice(0, 500),
+        ad_created: toIso(ad.extendedData?.creationDate || ver.creationTime),
+        creative_version: cr.creativeVersion || ver.creativeVersion || '',
+        creative_updated: toIso(ver.lastUpdateTime || ad.extendedData?.lastUpdateDate),
         asset_uploaded: firstUploaded(ids, A),
         last_updated: now,
       });
@@ -168,9 +170,9 @@ module.exports = async (req, res) => {
         ad_group_name: ag.name, ad_group_id: c.adGroupId, ad_id: c.creativeId, ad_name: '', ad_state: '',
         serving_status: '', creative_type: c.creativeType || '',
         headline: p.headline || '', asins: '', landing_page: '',
-        ...assetCols(ids, A),
+        ...assetCols(ids, A, urlsFromCreative(p)),
         moderation_status: c.moderationStatus || '', moderation_details: '',
-        creative_updated: '', asset_uploaded: firstUploaded(ids, A), last_updated: now,
+        ad_created: '', creative_version: '', creative_updated: '', asset_uploaded: firstUploaded(ids, A), last_updated: now,
       });
     }
 
@@ -202,7 +204,8 @@ async function adCall(token, profileId, method, path, body, accept, contentType)
     const res = await fetch(`${AD_API}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
     if (res.status === 429 && attempt < 5) { await sleep((parseInt(res.headers.get('retry-after'), 10) || 2 ** attempt) * 1000); continue; }
-    let json = null; try { json = JSON.parse(text); } catch (_) {}
+    // Long numeric IDs (SD creativeId etc.) exceed JS number precision — read them as strings
+    let json = null; try { json = JSON.parse(text.replace(/([:\[,]\s*)(-?\d{16,})(?=\s*[,\]}])/g, '$1"$2"')); } catch (_) {}
     return { status: res.status, body: json, text: json ? undefined : text.slice(0, 300) };
   }
 }
@@ -234,6 +237,23 @@ async function getList(api, path) {
   return out;
 }
 
+// "amzn1.assetlibrary.asset1.<hash>:version_v1" → ?assetId=<id>&versionId=version_v1
+function assetPath(id) {
+  const [assetId, versionId] = String(id).split(':');
+  return `/assets?assetId=${encodeURIComponent(assetId)}${versionId ? `&versionId=${encodeURIComponent(versionId)}` : ''}`;
+}
+const baseId = id => String(id || '').split(':')[0];
+
+// assetId → image URL straight from the creative (customImages[].url, squareImages[].url, customImageUrl, brandLogoUrl …)
+function urlsFromCreative(o, out = new Map()) {
+  if (!o || typeof o !== 'object') return out;
+  if (o.assetId && o.url) out.set(baseId(o.assetId), o.url);
+  if (o.customImageAssetId && o.customImageUrl) out.set(baseId(o.customImageAssetId), o.customImageUrl);
+  if (o.brandLogoAssetID && o.brandLogoUrl) out.set(baseId(o.brandLogoAssetID), o.brandLogoUrl);
+  Object.values(o).forEach(v => { if (v && typeof v === 'object') urlsFromCreative(v, out); });
+  return out;
+}
+
 // ── Asset helpers ────────────────────────────────────────────────────────
 // Every asset ID anywhere in a creative object (keys ending AssetId/AssetID/assetId, or *AssetIds arrays)
 function findAssetIds(obj, out = []) {
@@ -257,7 +277,7 @@ function classifyAssets(cr) {
     for (const [k, v] of Object.entries(o)) {
       const p = `${path}.${k}`.toLowerCase();
       if (/asset_?ids?$/i.test(k)) {
-        const ids = (Array.isArray(v) ? v : [v]).map(x => (typeof x === 'string' ? x : x && x.assetId)).filter(Boolean);
+        const ids = (Array.isArray(v) ? v : [v]).map(x => (typeof x === 'string' ? x : x && x.assetId)).filter(Boolean).map(baseId);
         const bucket = /logo/.test(p) ? logo : /video/.test(p) ? video : image;
         bucket.push(...ids);
       } else if (v && typeof v === 'object') walk(v, p);
@@ -266,9 +286,9 @@ function classifyAssets(cr) {
   return { video: [...new Set(video)], image: [...new Set(image)], logo: [...new Set(logo)] };
 }
 
-function assetCols(ids, A) {
+function assetCols(ids, A, direct = new Map()) {
   const names = arr => arr.map(id => A(id).name || id).join(' | ');
-  const urls = arr => arr.map(id => A(id).url || '').filter(Boolean).join(' | ');
+  const urls = arr => arr.map(id => direct.get(id) || A(id).url || '').filter(Boolean).join(' | ');
   return {
     video_names: names(ids.video), video_urls: urls(ids.video), video_asset_ids: ids.video.join(' | '),
     image_names: names(ids.image), image_urls: urls(ids.image), image_asset_ids: ids.image.join(' | '),
@@ -300,7 +320,7 @@ function parseAsset(id, body) {
 
 function toIso(v) {
   if (v == null || v === '') return '';
-  const n = typeof v === 'number' ? v : (/^\d+$/.test(String(v)) ? +v : NaN);
+  const n = typeof v === 'number' ? v : (/^\d+(\.\d+)?$/.test(String(v)) ? +v : NaN);
   const d = isNaN(n) ? new Date(v) : new Date(n < 1e12 ? n * 1000 : n);
   return isNaN(d) ? String(v) : d.toISOString().slice(0, 10);
 }
