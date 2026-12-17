@@ -27055,7 +27055,7 @@ window.addEventListener('load', async () => {
       return `<tr>
         <td><b>${escH(c.creative_name)}</b><div class="ai-small">${escH([c.format, c.product, c.made_by ? 'by ' + c.made_by : ''].filter(Boolean).join(' · '))}</div>${c.file_link && /^https?:\/\//i.test(c.file_link) ? `<div class="ai-small"><a href="${escH(c.file_link)}" target="_blank" rel="noopener">Open file ↗</a></div>` : ''}${c.what_it_tests ? `<div class="ai-small" style="margin-top:4px;">Tests: ${escH(c.what_it_tests)}</div>` : ''}</td>
         <td>${c.delivered_date ? nice(c.delivered_date) : '—'}${days != null && st === CREATIVE_STATUSES[0] ? `<div class="ai-small">${days} day${days === 1 ? '' : 's'} ago</div>` : ''}</td>
-        <td>${chip(stCls, st)}<div class="ai-small">${escH(typeName)}${camps.length ? ' · ' + camps.map(escH).join(', ') : ''}${c.live_date ? ' · live ' + nice(c.live_date) : ''}</div></td>
+        <td>${chip(stCls, st)}${st === CREATIVE_STATUSES[0] ? `<div class="ai-small">${c.ads_reply === 'not_running' ? 'Ads manager: not running yet (' + nice(String(c.ads_replied_at).substring(0, 10)) + ')' : 'Ads manager emailed'}</div>` : ''}<div class="ai-small">${escH(typeName)}${camps.length ? ' · ' + camps.map(escH).join(', ') : ''}${c.live_date ? ' · live ' + nice(c.live_date) : ''}</div></td>
         <td>${res}${c.notes ? `<div class="ai-small" style="margin-top:4px;">${escH(c.notes)}</div>` : ''}</td>
         <td>${cmp}</td>
         <td><button type="button" class="ai-btn" onclick="window._atEditCreative('${escH(c.id)}')">Edit</button></td></tr>`;
@@ -27079,13 +27079,13 @@ window.addEventListener('load', async () => {
           <label>Made by<input id="at-c-madeby" class="ai-input" placeholder="Who made it"></label>
           <label>Delivered<input id="at-c-delivered" type="date" class="ai-input"></label>
           <label>File link<input id="at-c-link" class="ai-input" placeholder="Drive, Dropbox or Frame.io link"></label>
-          <label>Where it runs<select id="at-c-adtype" class="ai-input">${Object.entries(CREATIVE_AD_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
-          <label>Went live in ads<input id="at-c-live" type="date" class="ai-input"></label>
+          <label>Where it runs (ads manager)<select id="at-c-adtype" class="ai-input"><option value="">Ads manager will fill in</option>${Object.entries(CREATIVE_AD_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+          <label>Went live in ads (ads manager)<input id="at-c-live" type="date" class="ai-input"></label>
           <label>Status<select id="at-c-status" class="ai-input">${CREATIVE_STATUSES.map(x => `<option>${x}</option>`).join('')}</select></label>
           <label>What it tests (optional)<input id="at-c-tests" class="ai-input" placeholder="e.g. Before/after hook vs. ingredient story"></label>
           <label>Notes<input id="at-c-notes" class="ai-input" placeholder="Optional"></label>
         </div>
-        <div class="ai-form" style="margin-top:12px;grid-template-columns:1fr;"><label>Linked ad campaigns<div id="at-c-camps" style="max-height:180px;overflow-y:auto;border:1px solid var(--border,#e5e5e5);border-radius:8px;padding:8px 10px;text-transform:none;letter-spacing:0;font-weight:400;font-size:12.5px;color:var(--text,#222);">${campList.length ? campList.map(x => `<label style="display:flex;flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-weight:400;font-size:12.5px;color:inherit;margin:3px 0;"><input type="checkbox" value="${escH(x)}"> ${escH(x)}</label>`).join('') : '<span class="ai-small">No campaigns in the ads data yet.</span>'}</div><span class="ai-small" style="text-transform:none;letter-spacing:0;font-weight:400;">Sponsored Brands campaigns appear here once the nightly ads sync has pulled them.</span></label></div>
+        <div class="ai-form" style="margin-top:12px;grid-template-columns:1fr;"><label>Linked ad campaigns (ads manager)<div id="at-c-camps" style="max-height:180px;overflow-y:auto;border:1px solid var(--border,#e5e5e5);border-radius:8px;padding:8px 10px;text-transform:none;letter-spacing:0;font-weight:400;font-size:12.5px;color:var(--text,#222);">${campList.length ? campList.map(x => `<label style="display:flex;flex-direction:row;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-weight:400;font-size:12.5px;color:inherit;margin:3px 0;"><input type="checkbox" value="${escH(x)}"> ${escH(x)}</label>`).join('') : '<span class="ai-small">No campaigns in the ads data yet.</span>'}</div><span class="ai-small" style="text-transform:none;letter-spacing:0;font-weight:400;">Optional. When a new creative is saved, the ads manager gets an email asking which campaign it runs in and when it went live, and fills these in for you.</span></label></div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:10px;"><button type="button" class="ai-btn primary" onclick="window._atSaveCreative()">Save creative</button><span class="ai-small" id="at-c-status-msg"></span></div>
       </details></div>`;
   }
@@ -27094,7 +27094,7 @@ window.addEventListener('load', async () => {
     const c = ((S.collab || {}).creative || []).find(x => x.id === id); if (!c) return;
     const set = (k, v) => { const el = document.getElementById(k); if (el) el.value = v || ''; };
     set('at-c-id', c.id); set('at-c-name', c.creative_name); set('at-c-format', c.format || CREATIVE_FORMATS[0]); set('at-c-product', c.product);
-    set('at-c-madeby', c.made_by); set('at-c-delivered', c.delivered_date); set('at-c-link', c.file_link); set('at-c-adtype', c.ad_type || 'sbv');
+    set('at-c-madeby', c.made_by); set('at-c-delivered', c.delivered_date); set('at-c-link', c.file_link); set('at-c-adtype', c.ad_type || '');
     set('at-c-live', c.live_date); set('at-c-status', c.status || CREATIVE_STATUSES[0]); set('at-c-tests', c.what_it_tests); set('at-c-notes', c.notes);
     const linked = new Set(splitCamps(c.campaigns));
     document.querySelectorAll('#at-c-camps input[type=checkbox]').forEach(b => { b.checked = linked.has(b.value); });
@@ -27110,10 +27110,13 @@ window.addEventListener('load', async () => {
     let status = g('at-c-status');
     try {
       msg.textContent = 'Saving…';
-      await collabPost('creative', { id: g('at-c-id'), creative_name: g('at-c-name'), format: g('at-c-format'), product: g('at-c-product'), made_by: g('at-c-madeby'),
+      const saved = await collabPost('creative', { id: g('at-c-id'), creative_name: g('at-c-name'), format: g('at-c-format'), product: g('at-c-product'), made_by: g('at-c-madeby'),
         delivered_date: g('at-c-delivered'), file_link: g('at-c-link'), ad_type: g('at-c-adtype'), campaigns: camps.join(' | '), live_date: g('at-c-live'),
         status, what_it_tests: g('at-c-tests'), notes: g('at-c-notes'), author: name });
       await reloadCollab('at-c-status-msg');
+      const m2 = document.getElementById('at-c-status-msg');
+      if (m2 && saved && saved.email_sent === true) m2.textContent = '✓ Saved. The ads manager has been emailed to add where it’s running.';
+      else if (m2 && saved && saved.email_sent === false) m2.textContent = '✓ Saved. The email to the ads manager didn’t go through; you can fill in where it runs here.';
     } catch (e) { msg.textContent = 'Couldn’t save: ' + e.message; }
   };
 

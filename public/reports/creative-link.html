@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Where is this creative running?</title>
+<link rel="icon" href="evolis_favicon.png">
+<!-- public/reports/creative-link.html
+     Added 2026-12-17 per Jaclyn. One-screen page the ads manager opens from
+     the new-creative email: which campaign, where it runs, when it went live
+     (or "Not running yet"). Backed by /api/creative-link; the token in the
+     link only unlocks this one creative. No dashboard, no login. -->
+<style>
+@font-face{font-family:'GT Walsheim';src:url('GT Walsheim Pro Light.ttf');font-weight:300;}
+@font-face{font-family:'GT Walsheim';src:url('GT Walsheim Pro Medium.ttf');font-weight:500;}
+@font-face{font-family:'GT Walsheim';src:url('GT Walsheim Pro Bold.ttf');font-weight:700;}
+:root{--navy:#001F60;--mint:#24E9A3;--muted:#6B7BA2;--line:#e4e8ef;--bg:#f0f2f7;}
+*{box-sizing:border-box;}
+body{margin:0;background:var(--bg);color:var(--navy);font-family:'GT Walsheim',Arial,sans-serif;font-weight:300;font-size:15px;line-height:1.5;}
+.wrap{max-width:640px;margin:0 auto;padding:28px 18px 48px;}
+.card{background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(0,31,96,.08);overflow:hidden;}
+.head{background:var(--navy);color:#fff;padding:20px 24px;}
+.head .eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--mint);font-weight:500;}
+.head h1{font-family:Georgia,'Times New Roman',serif;font-weight:400;font-size:24px;margin:4px 0 0;}
+.body{padding:22px 24px 26px;}
+.facts{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;font-size:14px;border-top:2px solid var(--mint);padding-top:12px;margin-bottom:22px;}
+.facts dt{color:var(--muted);font-size:12px;padding-top:2px;}
+.facts dd{margin:0;}
+.q{margin:0 0 20px;}
+.q label.t{display:block;font-weight:700;font-size:14px;margin-bottom:6px;}
+.q .hint{font-size:12px;color:var(--muted);margin:-2px 0 8px;}
+.camps{border:1px solid var(--line);border-radius:10px;max-height:300px;overflow-y:auto;}
+.camp{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;}
+.camp:last-child{border-bottom:none;}
+.camp input{margin-top:3px;accent-color:var(--navy);width:16px;height:16px;flex:none;}
+.camp .n{font-weight:500;font-size:14px;}
+.camp .m{font-size:12px;color:var(--muted);}
+.tag{display:inline-block;background:#dff5ec;color:#11684a;border-radius:999px;font-size:11px;padding:1px 8px;margin-right:4px;font-weight:500;}
+.more{font-size:12px;color:var(--muted);padding:8px 12px;}
+.types{display:flex;flex-wrap:wrap;gap:8px;}
+.types label{border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;cursor:pointer;}
+.types input{display:none;}
+.types label.on{background:var(--navy);color:#fff;border-color:var(--navy);}
+input[type=date]{font:inherit;color:var(--navy);border:1px solid var(--line);border-radius:8px;padding:8px 10px;}
+.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px;}
+button{font:inherit;font-weight:700;font-size:14px;border-radius:8px;padding:11px 20px;cursor:pointer;border:1px solid var(--navy);}
+button.primary{background:var(--navy);color:#fff;}
+button.ghost{background:#fff;color:var(--navy);}
+button:disabled{opacity:.5;cursor:default;}
+.msg{font-size:13px;color:var(--muted);}
+.msg.err{color:#a3540f;}
+.done{text-align:center;padding:36px 24px;}
+.done .big{font-family:Georgia,serif;font-size:24px;margin-bottom:6px;}
+.foot{text-align:center;font-size:11px;color:#9ba8c0;margin-top:14px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card" id="card">
+    <div class="head"><div class="eyebrow" id="eyebrow">New creative</div><h1>Where is this creative running?</h1></div>
+    <div class="body" id="body"><div class="msg">Loading…</div></div>
+  </div>
+  <div class="foot">Medaltus</div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var P = { brand: qs.get('brand') || '', id: qs.get('id') || '', t: qs.get('t') || '' };
+  var body = document.getElementById('body');
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var nice = function (s) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
+  var today = function () { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  var TOP = 12;
+
+  function fail(msg) { body.innerHTML = '<div class="done"><div class="big">Hmm.</div><div class="msg err">' + esc(msg) + '</div></div>'; }
+  function done(title, text) { body.innerHTML = '<div class="done"><div class="big">' + esc(title) + '</div><div class="msg">' + esc(text) + '</div></div>'; }
+
+  fetch('/api/creative-link?brand=' + encodeURIComponent(P.brand) + '&id=' + encodeURIComponent(P.id) + '&t=' + encodeURIComponent(P.t))
+    .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (x) { if (!x.ok) return fail(x.j.error || 'This link isn’t valid.'); render(x.j); })
+    .catch(function () { fail('Couldn’t load this page. Please try the link again in a minute.'); });
+
+  function render(d) {
+    var c = d.creative;
+    document.getElementById('eyebrow').textContent = d.brand_label + ' · new creative';
+    var already = c.status === 'Live in ads' && c.campaigns;
+    var linked = String(c.campaigns || '').split('|').map(function (s) { return s.trim(); }).filter(Boolean);
+    var facts = [['Creative', '<b style="font-weight:700">' + esc(c.creative_name) + '</b>'], ['Format', esc(c.format)], ['Product', esc(c.product || 'Brand-wide / several')],
+      ['Made by', esc(c.made_by)], ['Delivered', esc(nice(c.delivered_date))],
+      ['File', c.file_link && /^https?:\/\//i.test(c.file_link) ? '<a href="' + esc(c.file_link) + '" target="_blank" rel="noopener" style="color:inherit">Open the file ↗</a>' : ''],
+      ['Notes', esc(c.what_it_tests)]].filter(function (f) { return f[1]; });
+    var campRow = function (x, i) {
+      var checked = linked.indexOf(x.name) >= 0 ? ' checked' : '';
+      var types = x.types.map(function (t) { return { sp: 'Products', sd: 'Display', sb: 'Brands' }[t] || t; }).join(', ');
+      var when = x.last ? 'running ' + nice(x.first) + ' – ' + nice(x.last) : 'no activity yet';
+      return '<label class="camp"' + (i >= TOP && !checked ? ' data-extra="1" style="display:none"' : '') + '><input type="checkbox" value="' + esc(x.name) + '"' + checked + '><div><div class="n">' + esc(x.name) + '</div><div class="m">' +
+        (x.why || []).map(function (w) { return '<span class="tag">' + esc(w) + '</span>'; }).join('') + esc(types) + ' · ' + esc(when) + '</div></div></label>';
+    };
+    var extra = d.campaigns.length - TOP;
+    var types = Object.keys(d.ad_types).map(function (k) { return '<label data-v="' + k + '"' + (c.ad_type === k ? ' class="on"' : '') + '><input type="radio" name="adtype" value="' + k + '"' + (c.ad_type === k ? ' checked' : '') + '>' + esc(d.ad_types[k]) + '</label>'; }).join('');
+    body.innerHTML =
+      '<dl class="facts">' + facts.map(function (f) { return '<dt>' + f[0] + '</dt><dd>' + f[1] + '</dd>'; }).join('') + '</dl>' +
+      (already ? '<div class="msg" style="margin-bottom:16px;">Already marked as running. You can update it below.</div>' : '') +
+      '<div class="q"><label class="t">Which campaign is it in?</label><div class="hint">Pick one or more. Likeliest first.</div>' +
+        (d.campaigns.length ? '<div class="camps" id="camps">' + d.campaigns.map(campRow).join('') + (extra > 0 ? '<div class="more"><a href="#" id="showall" style="color:inherit">Show all ' + d.campaigns.length + ' campaigns</a></div>' : '') + '</div>'
+          : '<div class="msg">No campaigns found in the ads data yet. If it just launched, it will show up after tonight’s ads sync.</div>') + '</div>' +
+      '<div class="q"><label class="t">Where does it run?</label><div class="types" id="types">' + types + '</div></div>' +
+      '<div class="q"><label class="t" for="live">When did it go live?</label><input type="date" id="live" max="' + today() + '" value="' + esc(c.live_date || '') + '"></div>' +
+      '<div class="actions"><button class="primary" id="save">Save</button><button class="ghost" id="notyet">Not running yet</button><span class="msg" id="msg"></span></div>';
+
+    var sa = document.getElementById('showall');
+    if (sa) sa.onclick = function (e) { e.preventDefault(); document.querySelectorAll('[data-extra]').forEach(function (el) { el.style.display = ''; }); sa.parentNode.remove(); };
+    document.querySelectorAll('#types label').forEach(function (l) {
+      l.onclick = function () { document.querySelectorAll('#types label').forEach(function (x) { x.classList.remove('on'); }); l.classList.add('on'); l.querySelector('input').checked = true; };
+    });
+    // Picking a campaign fills in the live date from when it started (if not set yet) — easy to change.
+    document.querySelectorAll('#camps input').forEach(function (b) {
+      b.addEventListener('change', function () {
+        var live = document.getElementById('live'); if (!b.checked || live.value) return;
+        var x = d.campaigns.filter(function (k) { return k.name === b.value; })[0];
+        if (x && x.first && x.first >= String(c.delivered_date || '')) live.value = x.first;
+      });
+    });
+    document.getElementById('save').onclick = function () { send('live'); };
+    document.getElementById('notyet').onclick = function () { send('not_running'); };
+  }
+
+  function send(action) {
+    var msg = document.getElementById('msg');
+    var payload = { brand: P.brand, id: P.id, t: P.t, action: action };
+    if (action === 'live') {
+      payload.campaigns = Array.prototype.map.call(document.querySelectorAll('#camps input:checked'), function (b) { return b.value; });
+      var at = document.querySelector('#types input:checked'); payload.ad_type = at ? at.value : '';
+      payload.live_date = document.getElementById('live').value;
+      var miss = [!payload.campaigns.length ? 'a campaign' : '', !payload.ad_type ? 'where it runs' : '', !payload.live_date ? 'the date it went live' : ''].filter(Boolean);
+      if (miss.length) { msg.className = 'msg err'; msg.textContent = 'Please add ' + miss.join(', ') + '.'; return; }
+    }
+    document.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+    msg.className = 'msg'; msg.textContent = 'Saving…';
+    fetch('/api/creative-link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        if (!x.ok) { msg.className = 'msg err'; msg.textContent = x.j.error || 'Couldn’t save.'; document.querySelectorAll('button').forEach(function (b) { b.disabled = false; }); return; }
+        if (action === 'live') done('Thank you!', 'Saved. The dashboard will show this creative’s results from here.');
+        else done('Got it, thanks.', 'We’ll check back once in a week. If it goes live sooner, you can use this same link.');
+      })
+      .catch(function () { msg.className = 'msg err'; msg.textContent = 'Couldn’t save. Please try again.'; document.querySelectorAll('button').forEach(function (b) { b.disabled = false; }); });
+  }
+})();
+</script>
+</body>
+</html>

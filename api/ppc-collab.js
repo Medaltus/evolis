@@ -26,15 +26,13 @@
 const crypto = require('crypto');
 const { ensureTab, appendRows, readRows, getSheetsToken } = require('./config/_sheets_client');
 const sheets = require('./config/sheets');
-
-const SHEET_CREATIVE_TRACKER = process.env.SHEET_CREATIVE_TRACKER || '1-etP1gUDYWLZMEl6K3LeT2qkZX_v9GqGeC4cIveMVSs';
+const { SHEET_CREATIVE_TRACKER, CREATIVE_HEADERS, sendCreativeEmail } = require('./_creative-email');
 
 const KINDS = {
   creative: {
     sheet: () => SHEET_CREATIVE_TRACKER,
     tab: brand => brand,
-    headers: ['id', 'brand', 'creative_name', 'format', 'product', 'made_by', 'delivered_date', 'file_link', 'ad_type',
-      'campaigns', 'live_date', 'status', 'what_it_tests', 'notes', 'author', 'saved_at'],
+    headers: CREATIVE_HEADERS, // see _creative-email.js (adds ads_reply / ads_replied_at / reminder_sent_at)
   },
   update: {
     tab: 'ppc_weekly_updates',
@@ -110,6 +108,7 @@ module.exports = async function handler(req, res) {
       return res.status(400).json({ error: 'Need brand, a known kind (' + Object.keys(KINDS).join(', ') + ') and data' });
     }
     const row = { ...data };
+    const isNew = !clean(data.id);
     row.id = clean(data.id) || crypto.randomUUID();
     row.brand = String(brand).trim().toLowerCase();
     row.saved_at = new Date().toISOString();
@@ -120,7 +119,15 @@ module.exports = async function handler(req, res) {
     await ensureTab(sid, tab, cfg.headers);
     const token = await getSheetsToken(sid);
     await appendRows(sid, tab, [cfg.headers.map(h => clean(row[h]))], token);
-    return res.status(200).json({ ok: true, id: row.id, saved_at: row.saved_at });
+
+    // A NEW creative emails the ads manager (cc) to say where it runs.
+    // Never blocks the save: if the email fails, the row is still saved.
+    let email_sent;
+    if (kind === 'creative' && isNew && !clean(row.live_date) && !clean(row.campaigns)) {
+      try { email_sent = await sendCreativeEmail(row); }
+      catch (e) { email_sent = false; console.error('[creative-email] failed for', row.brand, row.id, e.message); }
+    }
+    return res.status(200).json({ ok: true, id: row.id, saved_at: row.saved_at, ...(email_sent !== undefined ? { email_sent } : {}) });
   } catch (err) {
     console.error('[ppc-collab]', err);
     return res.status(500).json({ error: err.message });
