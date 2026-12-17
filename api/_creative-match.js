@@ -58,6 +58,10 @@ async function loadBrandAds(brand) {
   sb.forEach(r => addDay('SB', r));
   asin.filter(r => String(r.ad_type || '').toLowerCase() === 'sd').forEach(r => addDay('SD', r));
   const firstImpr = new Map([...impr].map(([k, s]) => [k, [...s].sort()]));
+  // First day each ads-data tab has at all: an ad already running before then
+  // has no real go-live day in the data (its first row is just where data starts).
+  const minDay = rows => rows.map(r => day(r.date)).filter(Boolean).sort()[0] || '';
+  const dataStart = { SB: minDay(sb), SD: minDay(asin) };
 
   const ads = creatives.map(r => {
     const assets = [];
@@ -75,7 +79,17 @@ async function loadBrandAds(brand) {
       has_video: split(r.video_asset_ids).length > 0,
     };
   }).filter(a => a.campaign);
-  return { ads, firstImpr };
+  return { ads, firstImpr, dataStart };
+}
+
+// Go-live day for one ad: first impression on/after it was created — unless
+// that's simply the first day of our data, then its creation/upload date.
+function goLive(ad, firstImpr, dataStart) {
+  const days = (firstImpr.get(`${ad.ad_type}|${ad.campaign}`) || []).filter(d => !ad.created || d >= ad.created);
+  const first = days[0] || '';
+  if (first && first === (dataStart || {})[ad.ad_type] && (!ad.created || ad.created < first)) return { date: ad.created || '', src: 'ad created (before ads data starts)' };
+  if (first) return { date: first, src: 'first impressions' };
+  return { date: ad.created || '', src: ad.created ? 'ad created' : '' };
 }
 
 let masterCache = null, asinToProduct = null;
@@ -114,7 +128,7 @@ async function productForAsins(asins) {
 
 // Creatives running now, grouped by the asset(s) they show.
 function runningUnits(brandAds, days = 31) {
-  const { ads, firstImpr } = brandAds;
+  const { ads, firstImpr, dataStart } = brandAds;
   const since = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const units = new Map();
   for (const ad of ads) {
@@ -127,7 +141,7 @@ function runningUnits(brandAds, days = 31) {
     if (!shown.length) continue;
     const key = shown.map(a => a.id).sort().join('|');
     const u = units.get(key) || { assets: shown, ads: [], kind: vids.length ? 'video' : 'image' };
-    u.ads.push({ ...ad, live: afterCreate[0] || '' });
+    u.ads.push({ ...ad, live: goLive(ad, firstImpr, dataStart).date });
     units.set(key, u);
   }
   return [...units.values()].map(u => {
@@ -138,7 +152,7 @@ function runningUnits(brandAds, days = 31) {
       asset_ids: u.assets.map(a => a.id),
       campaigns: [...new Set(u.ads.map(a => a.campaign))],
       ad_type: u.kind === 'video' ? (u.ads.some(a => a.ad_type === 'SB') ? 'sbv' : 'sd') : (isSD ? 'sd' : 'sb'),
-      live_date: u.ads.map(a => a.live).filter(Boolean).sort()[0] || u.ads.map(a => a.created).filter(Boolean).sort()[0] || '',
+      live_date: u.ads.map(a => a.live).filter(Boolean).sort()[0] || '',
       asins: [...new Set(u.ads.flatMap(a => a.asins))],
       watch_url: (u.assets.find(a => a.url) || {}).url || '',
     };
@@ -155,7 +169,7 @@ const typeOf = (ad, asset) => (ad.ad_type === 'SD' ? 'sd' : (asset && asset.kind
 
 // Match one tracker creative (its newest row). Returns null when nothing matches.
 async function matchCreative(creative, brandAds) {
-  const { ads, firstImpr } = brandAds;
+  const { ads, firstImpr, dataStart } = brandAds;
   const known = new Set(split(creative.asset_ids));
   const want = norm(creative.creative_name);
   const matchedIds = new Set();
@@ -185,11 +199,7 @@ async function matchCreative(creative, brandAds) {
   if (!hits.length) return null;
 
   // go-live: first impression day on/after each ad's creation, earliest overall
-  const lives = hits.map(ad => {
-    const days = firstImpr.get(`${ad.ad_type}|${ad.campaign}`) || [];
-    return days.find(d => !ad.created || d >= ad.created) || '';
-  }).filter(Boolean).sort();
-  const created = hits.map(h => h.created).filter(Boolean).sort();
+  const lv = hits.map(ad => goLive(ad, firstImpr, dataStart)).filter(x => x.date).sort((a, b) => a.date.localeCompare(b.date));
   const types = {};
   hits.forEach(ad => { const a = ad.assets.find(x => matchedIds.has(x.id)); const t = typeOf(ad, a); types[t] = (types[t] || 0) + 1; });
   const adType = Object.entries(types).sort((a, b) => b[1] - a[1] || ['sbv', 'sb', 'sd'].indexOf(a[0]) - ['sbv', 'sb', 'sd'].indexOf(b[0]))[0][0];
@@ -202,8 +212,8 @@ async function matchCreative(creative, brandAds) {
     any_enabled: hits.some(h => h.campaign_enabled),
     asset_ids: [...matchedIds],
     ad_type: adType,
-    live_date: lives[0] || created[0] || '',
-    live_date_source: lives[0] ? 'first impressions' : (created[0] ? 'ad created' : ''),
+    live_date: lv[0] ? lv[0].date : '',
+    live_date_source: lv[0] ? lv[0].src : '',
     watch_url: watch,
   };
 }
