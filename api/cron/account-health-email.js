@@ -88,6 +88,15 @@ const COUNT_CATEGORIES = [
   [/attribute misuse|listing policy|detail page/i, ['listingPolicyViolations']],
   [/pricing/i, ['otherPolicyViolations']],
 ];
+//  7. (ADDED 2026-12-17) Amazon's answer to an infringement report WE filed says it removed the
+//     content → resolved. Shipment-confirmation reminders (order-level) drop after SHIP_NOTICE_DAYS.
+//     A notice with a deadline ("…removed on December 22, 2026") drops the day after the deadline
+//     unless a deactivation followed. Notices that never carried an action and name no listing
+//     (tips, newsletters) show once. A manual_entries row marked Resolved can now close a notice
+//     with no ASIN too — put the notice's subject (or complaint ID) in the reason column.
+const SHIP_NOTICE_DAYS = 7;
+const REPORT_DONE = /we (reviewed your report and )?(altered or )?removed the reported content|took action on (the|your) report/i;
+const SHIP_NOTICE = /confirm(ed)? (on-time )?shipment|failed to confirm/i;
 const GEO_INFO = /geographic sales restriction/i;
 const NO_RESTRICTION = /no restrictions on the listings|following listings are active/i;
 // "deactivated", not "deactivation" — "At risk of deactivation" is NOT a deactivation (FIXED 2026-11-18).
@@ -352,6 +361,7 @@ function buildNotices(rows, master, today, since, manualRows = [], ctx = { live:
     open.push({ key: k, isAsin: /^B0[A-Z0-9]{8}$/.test(k), sku: m ? m.sku : '', brand: m ? m.brand : '', product: m ? m.name : '', type: last[3], action: last[4],
       history: steps.slice(-4).join(' → '), ids: [...new Set(list.map(r => r[16]).filter(Boolean))].join(', '), summary: niceSummary(last), lastWhen: last[0], isNew: list.some(r => r[0] > since),
       lastActionWhen: lastAct[4] ? lastAct[0] : '', lastActionText: lastAct[4] || '', lastSummaryText: String(last[13] || last[8] || ''),
+      everAction: list.some(r => r[4]), allText: list.map(r => `${r[7]} ${String(r[13] || r[8] || '').slice(0, 1500)}`).join(' '),
       acct: /high\s*on\s*love/i.test(String(last[1] || '')) ? 'High On Love' : 'NewDerm', mkt: String(last[2] || 'US').trim() || 'US' });
   }
   // Manual entries from the Account Health page: merged into the same ASIN's row, or added as their own.
@@ -361,7 +371,9 @@ function buildNotices(rows, master, today, since, manualRows = [], ctx = { live:
     if (!asin && !r[1]) continue;
     const when = looseDate(r[0]);
     if (MANUAL_DONE.test(status)) { // Rule 3: closes the captured notices for this ASIN…
-      const i = asin ? open.findIndex(o => o.key === asin) : -1;
+      const ref = String(r[1] || '').trim().toLowerCase();
+      const i = asin ? open.findIndex(o => o.key === asin)
+        : ref ? open.findIndex(o => !o.isAsin && (String(o.key).toLowerCase() === ref || String(o.ids || '').toLowerCase().includes(ref) || String(o.key).toLowerCase().includes(ref))) : -1;
       // …unless Amazon acted again after this entry's date (a newer deactivation / warning reopens it).
       if (i >= 0 && !(open[i].lastActionWhen && when && open[i].lastActionWhen.slice(0, 10) > when)) open.splice(i, 1);
       continue;
@@ -393,6 +405,17 @@ function buildNotices(rows, master, today, since, manualRows = [], ctx = { live:
   for (let i = open.length - 1; i >= 0; i--) {
     const o = open[i];
     if (GEO_INFO.test(o.type) && !o.isNew && !(o.manual && !MANUAL_DONE.test(o.manual.status) && DEACTIVATED.test(o.manual.action))) { open.splice(i, 1); continue; } // rule 5
+    if (!o.manual) { // rule 7
+      let why = '';
+      if (REPORT_DONE.test(o.lastSummaryText || '')) why = 'Amazon removed the reported content (your infringement report)';
+      else if (SHIP_NOTICE.test(o.allText || '') && o.lastWhen < `${addDaysIso(today, -SHIP_NOTICE_DAYS)} 00:00`) why = `Shipment-confirmation reminder, nothing new in ${SHIP_NOTICE_DAYS} days`;
+      else if (!DEACTIVATED.test(o.lastActionText || '')) {
+        const dl = deadlineOf(o.allText || '');
+        if (dl && dl < today) why = `Deadline (${fmtShort(dl)}) passed with no deactivation email`;
+      }
+      if (!why && !o.everAction && !o.isAsin && !o.isNew) { open.splice(i, 1); continue; } // informational, already shown
+      if (why) { resolved.push({ key: o.key, why, type: o.type, lastWhen: o.lastWhen, logKey: `${o.key}|r7|${o.lastWhen}` }); open.splice(i, 1); continue; }
+    }
     if (!pendingAtRisk(o) && NO_RESTRICTION.test(o.lastSummaryText || '') && !o.manual) { // rule 6
       resolved.push({ key: o.key, why: "Amazon's latest reply says the listing has no restrictions", type: o.type, lastWhen: o.lastWhen, logKey: `${o.key}|norestr|${o.lastWhen}` });
       open.splice(i, 1);
@@ -463,6 +486,13 @@ function looseDate(v) {
   const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
   if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
   const d = new Date(s); return isNaN(d) ? s : d.toISOString().slice(0, 10);
+}
+// "by December 22, 2026" / "on December 22, 2026" → "2026-12-22" (latest such date in the text).
+function deadlineOf(text) {
+  const M = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
+  const found = [...String(text).matchAll(/\b(?:by|on|before)\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),\s*(\d{4})/gi)]
+    .map(m => `${m[3]}-${String(M[m[1].toLowerCase()]).padStart(2, '0')}-${m[2].padStart(2, '0')}`);
+  return found.sort().pop() || '';
 }
 // Latest Account Health category counts per account: Map "NewDerm|US" → { date, counts: { metric: n } }.
 function categoryCounts(metrics) {
