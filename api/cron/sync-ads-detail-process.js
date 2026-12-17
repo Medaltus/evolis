@@ -121,6 +121,12 @@ async function writeReport(rep, raw, range, now, matchBrand, allowed, started) {
   const cutoff = new Date(Date.now() - RETAIN_DAYS * 864e5).toISOString().slice(0, 10);
   const perBrand = {}, errors = [];
   let complete = true;
+  // FIXED 2026-12-17: only replace the days this report actually returned.
+  // Amazon keeps ~65 days of Sponsored Display data (95 for SP), so a backfill
+  // window older than that comes back empty for those days — replacing the
+  // whole window used to wipe rows saved earlier.
+  const returnedDays = raw.map(r => String(r.date || '')).filter(Boolean).sort();
+  const winStart = returnedDays.length && returnedDays[0] > range.start ? returnedDays[0] : range.start;
   for (const [tab, rows] of byTab) {
     if (Date.now() - started > TIME_BUDGET_MS) { complete = false; break; }
     const sheetTab = `${tab} ${rep.tab}`;
@@ -130,7 +136,7 @@ async function writeReport(rep, raw, range, now, matchBrand, allowed, started) {
       const kept = existing.filter(e => {
         const d = String(e.date || '');
         if (!d || d < cutoff) return false;
-        const inWindow = d >= range.start && d <= range.end;
+        const inWindow = d >= winStart && d <= range.end;
         const sameType = iType < 0 || String(e.ad_type || '') === rep.adType;
         return !(inWindow && sameType);
       }).map(e => headers.map(h => e[h] ?? ''));

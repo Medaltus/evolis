@@ -61,7 +61,7 @@ async function loadBrandAds(brand) {
   // First day each ads-data tab has at all: an ad already running before then
   // has no real go-live day in the data (its first row is just where data starts).
   const minDay = rows => rows.map(r => day(r.date)).filter(Boolean).sort()[0] || '';
-  const dataStart = { SB: minDay(sb), SD: minDay(asin) };
+  const dataStart = { SB: minDay(sb), SD: minDay(asin.filter(r => String(r.ad_type || '').toLowerCase() === 'sd')) };
 
   const ads = creatives.map(r => {
     const assets = [];
