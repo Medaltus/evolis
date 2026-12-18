@@ -45,6 +45,7 @@ const brands                               = require('../config/brands');
 const sheets                               = require('../config/sheets');
 const { sendCronFailureAlert }             = require('../_alerts');
 const { getAccount, brandsForAccount, metaTabFor, cronLabel, sellingAccountLabel } = require('../_account');
+const { mergeSameSkuLines }                = require('./_order-lines');
 
 const HEADERS = [
   'order_id', 'date', 'status', 'order_total',
@@ -216,10 +217,14 @@ module.exports = async (req, res) => {
   // ── 4. Parse TSV ───────────────────────────────────────────────────────────
   const lines   = rawTsv.split('\n').filter(l => l.trim());
   const headers = lines[0].split('\t').map(h => h.trim());
-  const rows    = lines.slice(1).map(line => {
+  const rawRows = lines.slice(1).map(line => {
     const vals = line.split('\t');
     return Object.fromEntries(headers.map((h, i) => [h, (vals[i] || '').trim()]));
   });
+  // FIXED 2026-12-18 — same SKU on two lines of one order is added up into
+  // one row instead of the second line being dropped (see _order-lines.js).
+  const { rows, merged: mergedLines } = mergeSameSkuLines(rawRows);
+  if (mergedLines) console.log(`[sync-orders-process] merged ${mergedLines} extra same-SKU order line(s) into their order's row`);
 
   console.log(`[sync-orders-process] flat file rows: ${rows.length}`);
   // ADDED 2026-08-12 per Jaclyn — marketplace/channel field names below

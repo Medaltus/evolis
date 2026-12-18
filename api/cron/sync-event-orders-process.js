@@ -29,6 +29,7 @@ const brands                               = require('../config/brands');
 const sheets                               = require('../config/sheets');
 const { getAccount, brandsForAccount, metaTabFor } = require('../_account');
 const { ptDate } = require('../_dates'); // ADDED 2026-10-06
+const { mergeSameSkuLines } = require('./_order-lines'); // ADDED 2026-12-18
 
 const HEADERS = [
   'order_id', 'date', 'status', 'order_total',
@@ -186,6 +187,10 @@ module.exports = async (req, res) => {
         return Object.fromEntries(tsvHeaders.map((h, i) => [h, (vals[i] || '').trim()]));
       });
       console.log(`[sync-event-orders-process] ${tabName} — ${rows.length} raw rows`);
+      // FIXED 2026-12-18 — same SKU on two lines of one order is added up, not
+      // overwritten by the order_id+sku upsert below (see _order-lines.js).
+      const m = mergeSameSkuLines(rows); rows = m.rows;
+      if (m.merged) console.log(`[sync-event-orders-process] ${tabName} — merged ${m.merged} extra same-SKU order line(s)`);
     } catch (err) {
       console.error(`[sync-event-orders-process] ${tabName} failed to download:`, err.message);
       results.push({ tab: tabName, status: 'error', error: err.message });
