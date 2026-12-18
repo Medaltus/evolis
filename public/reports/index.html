@@ -678,7 +678,7 @@ details.inci-toggle[open] summary::before{content:'▾ ';}
 .ppc-metric-val{font-weight:600;color:var(--navy);}
 .ppc-note{font-size:11.5px;color:var(--muted);margin-top:12px;padding-top:10px;border-top:1px solid var(--border2);line-height:1.65;}
 /* ── Ads Insights + Ads ↔ Brand Team (PPC page) — added 2026-12-17 ── */
-#ppc-insights,#ppc-team,#ppc-creatives{--ai-strong-bg:#dff5ec;--ai-strong-fg:#11684a;--ai-opp-bg:#fff1df;--ai-opp-fg:#7a4a00;--ai-gray-bg:#e8ebf3;--ai-gray-fg:#2a3557;--ai-good:#167a56;--ai-low:#a3540f;}
+#ppc-insights,#ppc-team,#ppc-creatives,#ppc-google{--ai-strong-bg:#dff5ec;--ai-strong-fg:#11684a;--ai-opp-bg:#fff1df;--ai-opp-fg:#7a4a00;--ai-gray-bg:#e8ebf3;--ai-gray-fg:#2a3557;--ai-good:#167a56;--ai-low:#a3540f;}
 #ppc-creatives .cr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;margin-top:14px;}
 #ppc-creatives .cr-card{background:#fff;border:1px solid var(--border,#e4e8ef);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;}
 #ppc-creatives .cr-media{display:block;width:100%;height:210px;object-fit:contain;background:#f3f5f9;border-bottom:1px solid var(--border,#e4e8ef);}
@@ -4849,7 +4849,8 @@ Paraben-free · Sulfate-free · Silicone-free · Phthalate-free · Color-safe ·
 
     <!-- Top-level tabs -->
     <div class="channel-tabs">
-      <button class="ch-tab active" onclick="showChannel('ppc','ppc-insights',this)">Ads Insights</button>
+      <button class="ch-tab active" onclick="showChannel('ppc','ppc-insights',this)">Amazon Ads Insights</button>
+      <button class="ch-tab" onclick="showChannel('ppc','ppc-google',this)">Google Ads Insights</button>
       <button class="ch-tab" onclick="showChannel('ppc','ppc-creatives',this)">Creatives</button>
       <button class="ch-tab" onclick="showChannel('ppc','ppc-team',this)">Ads ↔ Brand Team</button>
       <button class="ch-tab" onclick="showChannel('ppc','ppc-context',this)">Blended Context</button>
@@ -4875,6 +4876,13 @@ Paraben-free · Sulfate-free · Silicone-free · Phthalate-free · Color-safe ·
     <!-- ── CREATIVES (added 2026-12-17 per Jaclyn) — every Sponsored Brands /
          Sponsored Display video or image running in ads, from the nightly
          creatives pull, with results. Rendered by window.initAdsCreatives(). -->
+    <!-- ── GOOGLE ADS INSIGHTS (added 2026-12-18 per Jaclyn) — website Google Ads,
+         from the Shopify sheet's google_insights / ads / shopping tabs.
+         Rendered by window.initGoogleInsights(). -->
+    <div class="channel-page" id="ppc-google">
+      <div id="gi-root"><div class="ppc-card" style="color:var(--muted);">Loading Google Ads data…</div></div>
+    </div>
+
     <div class="channel-page" id="ppc-creatives">
       <div id="cr-root"><div class="ppc-card" style="color:var(--muted);">Loading…</div></div>
     </div>
@@ -5738,6 +5746,7 @@ function showChannel(page, channelId, btn) {
     if (channelId === 'm-fulfillment-cs') window.initMarketingFulfillmentCS();
     if (channelId === 'ppc-insights' && window.initAdsInsights) window.initAdsInsights();
     if (channelId === 'ppc-team' && window.initAdsTeam) window.initAdsTeam();
+    if (channelId === 'ppc-google' && window.initGoogleInsights) window.initGoogleInsights(); // 2026-12-18
     if (channelId === 'ppc-creatives' && window.initAdsCreatives) window.initAdsCreatives();
 
     // Added 2026-08-12 per Jaclyn — shows/hides the shared period-selector
@@ -27885,6 +27894,350 @@ window.addEventListener('load', async () => {
   window.initAdsTeam = function (force) {
     if (!S.data) { window._atRenderPending = true; window.initAdsInsights(); }
     renderTeam();
+  };
+})();
+</script>
+<script>
+// ════════════════════════════════════════════════════════════════════════
+// GOOGLE ADS INSIGHTS (PPC page tab) — added 2026-12-18 per Jaclyn.
+// Website (Shopify) Google Ads, worked out on page load from the brand's
+// Shopify sheet: google_insights (sync-google-ads-insights, daily 7:45 UTC),
+// ads (campaign × day, sync-google-ads) and shopping (product × day).
+// Rendered by window.initGoogleInsights().
+// ════════════════════════════════════════════════════════════════════════
+(function () {
+  const GCFG = { brand: 'évolis', sheetId: '1Wyc43am0EIk2OArL2EU8fP-EyHkhz-9-S5tcY3E60zw', masterId: '1NNRTRQxQl2r4XivAvH700CC39p49GD2xfZlyRNqahGA', masterBrands: ['évolis', 'evolis'], gids: { insights: '1891315283', ads: '219707263', shopping: '1841786277' }, skuPrefixRe: /^C-/, excludeSkuRe: /^\*/ };
+  const G = { data: null, loading: null, period: 'lastFull' };
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const num = v => parseFloat(String(v == null ? '' : v).replace(/[$,%\s]/g, '')) || 0;
+  const money0 = v => '$' + Math.round(v || 0).toLocaleString('en-US');
+  const money2 = v => '$' + (v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const pct0 = v => Math.round(v || 0) + '%';
+  const x2 = v => (v || 0).toFixed(2) + '×';
+  const chip = (cls, t) => `<span class="ai-chip ${cls}">${esc(t)}</span>`;
+  const csvUrl = gid => `https://docs.google.com/spreadsheets/d/${GCFG.sheetId}/export?format=csv&gid=${gid}&_cb=${Date.now()}`;
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const MSHORT = MONTHS.map(m => m.slice(0, 3));
+
+  function parseCsv(text) {
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(cur); cur = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+      else cur += c;
+    }
+    if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+    if (!rows.length) return [];
+    const h = rows[0].map(x => x.trim());
+    return rows.slice(1).filter(r => r.some(v => v !== '')).map(r => Object.fromEntries(h.map((k, i) => [k, r[i] == null ? '' : r[i]])));
+  }
+  const ymNorm = p => { const s = String(p || '').trim(); let m = s.match(/^(\d{4})-(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}`; m = s.match(/^(\d{1,2})\/\d{1,2}\/(\d{4})/); return m ? `${m[2]}-${m[1].padStart(2, '0')}` : s; };
+  const dNorm = v => { const s = String(v || '').trim(); const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : s.slice(0, 10); };
+  function todayParts() {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+    return { y: +p.year, m: +p.month, d: +p.day };
+  }
+  const ymAdd = (y, m, k) => { const d = new Date(Date.UTC(y, m - 1 + k, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
+  const ymLabel = ym => MONTHS[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4);
+
+  function periodMonths(key) {
+    const t = todayParts();
+    if (key === 'mtd') return { months: [ymAdd(t.y, t.m, 0)], prev: [ymAdd(t.y, t.m, -1)], label: 'This month (to date)', partial: true };
+    if (key === 'last3') return { months: [-3, -2, -1].map(k => ymAdd(t.y, t.m, k)), prev: [-6, -5, -4].map(k => ymAdd(t.y, t.m, k)), label: 'Last 3 full months' };
+    const ym = ymAdd(t.y, t.m, -1);
+    return { months: [ym], prev: [ymAdd(t.y, t.m, -2)], label: ymLabel(ym) };
+  }
+
+  async function load() {
+    const get = gid => gid ? fetch(csvUrl(gid)).then(r => r.ok ? r.text() : '').catch(() => '') : Promise.resolve('');
+    const [ins, ads, shop, master] = await Promise.all([get(GCFG.gids.insights), get(GCFG.gids.ads), get(GCFG.gids.shopping),
+      fetch(`https://docs.google.com/spreadsheets/d/${GCFG.masterId}/export?format=csv&gid=164358627`).then(r => r.ok ? r.text() : '').catch(() => '')]);
+    const insights = parseCsv(ins).map(r => ({ ...r, period: r.period === 'current' || r.period === 'last 90 days' ? r.period : ymNorm(r.period) }));
+    const adRows = parseCsv(ads).map(r => ({ date: dNorm(r.date), campaign: String(r.campaign_name || '').replace(/^'/, ''), clicks: num(r.clicks), spend: num(r.spend), conv: num(r.conversions), rev: num(r.revenue) }));
+    const shopRows = parseCsv(shop).map(r => ({ date: dNorm(r.date), spend: num(r.spend) }));
+    const names = {};
+    parseCsv(master).forEach(r0 => {
+      const r = Object.fromEntries(Object.entries(r0).map(([k, v]) => [k.toLowerCase(), v]));
+      const brand = String(r.brand || '').toLowerCase();
+      const sku = String(r.sku || '').trim().toUpperCase();
+      const nm = r['product short name'] || '';
+      if (sku && nm && GCFG.masterBrands.some(b => brand.includes(b)) && !names[sku]) names[sku] = nm;
+    });
+    return { insights, adRows, shopRows, names };
+  }
+
+  function compute(D, key) {
+    const P = periodMonths(key);
+    const inP = r => P.months.includes(r.period);
+    const rep = name => D.insights.filter(r => r.report === name);
+    const sum = (rows, f) => rows.reduce((s, r) => s + num(r[f]), 0);
+
+    // campaigns from the ads tab (matches Google's own totals)
+    const inMonths = (r, ms) => ms.includes(r.date.slice(0, 7));
+    const settings = rep('campaign_settings');
+    const typeOf = name => {
+      const s = settings.find(x => x.campaign === name);
+      const t = s ? s.dimension : '';
+      if (/PERFORMANCE_MAX/.test(t) || /pmax|performance max/i.test(name)) return 'Performance Max';
+      if (/SEARCH/.test(t) || /search/i.test(name)) return 'Search';
+      if (/DISPLAY/.test(t) || /display/i.test(name)) return 'Display';
+      if (/SHOPPING/.test(t)) return 'Shopping';
+      if (/VIDEO/.test(t)) return 'YouTube';
+      return t ? t.charAt(0) + t.slice(1).toLowerCase().replace(/_/g, ' ') : 'Other';
+    };
+    const camp = new Map();
+    D.adRows.filter(r => inMonths(r, P.months)).forEach(r => {
+      const a = camp.get(r.campaign) || { name: r.campaign, type: typeOf(r.campaign), spend: 0, clicks: 0, conv: 0, rev: 0 };
+      a.spend += r.spend; a.clicks += r.clicks; a.conv += r.conv; a.rev += r.rev; camp.set(r.campaign, a);
+    });
+    const camps = [...camp.values()].filter(c => c.spend > 0 || c.rev > 0).sort((a, b) => b.spend - a.spend);
+    const tot = camps.reduce((t, c) => ({ spend: t.spend + c.spend, clicks: t.clicks + c.clicks, conv: t.conv + c.conv, rev: t.rev + c.rev }), { spend: 0, clicks: 0, conv: 0, rev: 0 });
+    const prevSpend = D.adRows.filter(r => inMonths(r, P.prev)).reduce((s, r) => s + r.spend, 0);
+    const byType = {};
+    camps.forEach(c => { const t = byType[c.type] || (byType[c.type] = { spend: 0, rev: 0 }); t.spend += c.spend; t.rev += c.rev; });
+
+    // conversion tracking
+    const actions = rep('conversion_actions').filter(r => r.label !== 'not available');
+    const counted = actions.filter(r => /counted in "Conversions"/.test(r.detail) && !/not counted/.test(r.detail) && /status ENABLED/.test(r.detail));
+    const byAction = new Map();
+    rep('conversions_by_action').filter(inP).forEach(r => {
+      const a = byAction.get(r.label) || { label: r.label, cat: r.dimension, conv: 0, val: 0 }; a.conv += num(r.conversions); a.val += num(r.conversion_value); byAction.set(r.label, a);
+    });
+    const countedRows = counted.map(a => ({ label: a.label, cat: a.dimension, primary: /PRIMARY/.test(a.detail), ...(byAction.get(a.label) || { conv: 0, val: 0 }) }));
+    const purchases = countedRows.filter(a => a.cat === 'purchase' && a.val > 0).sort((a, b) => b.val - a.val);
+    const secondaryCount = actions.filter(r => /status ENABLED/.test(r.detail) && /not counted/.test(r.detail)).length;
+    let dup = null;
+    if (purchases.length >= 2) {
+      const [a, b] = purchases;
+      if (b.val >= a.val * 0.6) dup = { a, b, once: a.val, credited: purchases.reduce((s, p) => s + p.val, 0) };
+    }
+    // bidding target of the campaign spending the most this period
+    const target = settings.filter(s => /status ENABLED/.test(s.detail)).map(s => ({ t: (String(s.detail).match(/target ROAS (\d+)%/) || [])[1], sp: (camp.get(s.campaign) || {}).spend || 0 }))
+      .filter(x => x.t).sort((a, b) => b.sp - a.sp).map(x => x.t)[0];
+
+    // searches
+    const cats = rep('search_categories').filter(inP);
+    const brand = { clicks: sum(cats.filter(r => r.dimension === 'branded'), 'clicks'), conv: sum(cats.filter(r => r.dimension === 'branded'), 'conversions'), val: sum(cats.filter(r => r.dimension === 'branded'), 'conversion_value') };
+    const gen = { clicks: sum(cats.filter(r => r.dimension === 'non-branded'), 'clicks'), conv: sum(cats.filter(r => r.dimension === 'non-branded'), 'conversions'), val: sum(cats.filter(r => r.dimension === 'non-branded'), 'conversion_value') };
+    const termMap = new Map();
+    cats.forEach(r => { const k = r.label; const a = termMap.get(k) || { term: k, brand: r.dimension === 'branded', clicks: 0, conv: 0, val: 0 }; a.clicks += num(r.clicks); a.conv += num(r.conversions); a.val += num(r.conversion_value); termMap.set(k, a); });
+    const terms = [...termMap.values()].filter(t => t.clicks > 0 || t.conv > 0).sort((a, b) => b.clicks - a.clicks || b.val - a.val);
+    const hidden = termMap.get('(uncategorized)');
+    const brandShare = (brand.val + gen.val) ? brand.val / (brand.val + gen.val) * 100 : null;
+
+    // new vs returning (Google) + website orders (Shopify)
+    const nvr = {}; rep('new_vs_returning').filter(inP).forEach(r => { nvr[r.label] = (nvr[r.label] || 0) + num(r.conversion_value); });
+    const nvrTot = Object.values(nvr).reduce((s, v) => s + v, 0);
+    const gvs = rep('google_vs_shopify').filter(inP);
+    const gl = re => { const rows = gvs.filter(r => re.test(r.label)); return { n: sum(rows, 'conversions'), v: sum(rows, 'conversion_value') }; };
+    const web = { all: gl(/^Shopify — all orders/), ret: gl(/^Shopify — returning-customer/), sub: gl(/^Shopify — subscription/), tagged: gl(/^Shopify — orders tagged as a Google ad/), feed: gl(/^Shopify — orders from Google product-feed/) };
+    const hasJourney = gvs.some(r => /returning-customer/.test(r.label));
+
+    // channels
+    const chMap = new Map();
+    rep('channels').filter(inP).forEach(r => { const a = chMap.get(r.label) || { ch: r.label, spend: 0, clicks: 0, val: 0 }; a.spend += num(r.cost); a.clicks += num(r.clicks); a.val += num(r.conversion_value); chMap.set(r.label, a); });
+    const channels = [...chMap.values()].filter(c => c.spend > 0.005 || c.val > 0).sort((a, b) => b.spend - a.spend);
+    const chTot = channels.reduce((s, c) => s + c.spend, 0);
+
+    // campaign check — switched on now
+    const enabled = settings.filter(s => /status ENABLED/.test(s.detail)).map(s => ({ name: s.campaign, bid: s.label, detail: s.detail, spend: (camp.get(s.campaign) || {}).spend || 0 }));
+    const idle = enabled.filter(e => e.spend < 1);
+
+    // products (last 90 days)
+    const t = todayParts();
+    const since = new Date(Date.UTC(t.y, t.m - 1, t.d) - 90 * 864e5).toISOString().slice(0, 10);
+    const spend90 = D.adRows.filter(r => r.date >= since).reduce((s, r) => s + r.spend, 0);
+    const rev90 = D.adRows.filter(r => r.date >= since).reduce((s, r) => s + r.rev, 0);
+    const avg90 = spend90 ? rev90 / spend90 : 0; // brand's own 90-day Google return — product labels are judged against it
+    const shop90 = D.shopRows.filter(r => r.date >= since).reduce((s, r) => s + r.spend, 0);
+    const prods = rep('product_scorecard').map(r => {
+      const sku = String(r.dimension || '').replace(/^'/, '').toUpperCase();
+      const m = String(r.detail).match(/Shopify: (\d+) orders, (\d+) units, \$([\d.]+)(?:; (\d+)% returning customers; (\d+)% subscription)?/) || [];
+      const base = sku.replace(GCFG.skuPrefixRe, '');
+      const noAct = /no Google Shopping activity/.test(r.label);
+      return { sku, name: D.names[base] || D.names[sku] || (noAct ? base : String(r.label).split('|')[0].replace(/^évolis\s+/i, '').trim()),
+        cost: num(r.cost), val: num(r.conversion_value), roas: num(r.roas), orders: +m[1] || 0, rev: +m[3] || 0, ret: m[4] != null ? +m[4] : null, sub: m[5] != null ? +m[5] : null };
+    }).filter(p => !GCFG.excludeSkuRe.test(p.sku) && (p.cost > 0 || p.rev > 0));
+    const topSellers = prods.filter(p => p.cost === 0).sort((a, b) => b.rev - a.rev);
+    const sellers = [...prods].sort((a, b) => b.rev - a.rev);
+    const prodRows = [...prods.filter(p => p.cost > 0).sort((a, b) => b.cost - a.cost), ...topSellers.slice(0, 6)];
+
+    // monthly trend (last 7 months incl. current)
+    const trend = [-6, -5, -4, -3, -2, -1, 0].map(k => {
+      const ym = ymAdd(t.y, t.m, k); const rows = D.adRows.filter(r => r.date.slice(0, 7) === ym);
+      return { ym, spend: rows.reduce((s, r) => s + r.spend, 0), rev: rows.reduce((s, r) => s + r.rev, 0), partial: k === 0 };
+    });
+
+    const prodSpend = prods.reduce((s, p) => s + p.cost, 0);
+    const prodAvg = prodSpend ? prods.reduce((s, p) => s + p.val, 0) / prodSpend : 0; // Shopping product ads' own average return, 90 days
+    const bigProd = prods.filter(p => p.cost > 0).sort((a, b) => b.cost - a.cost)[0];
+    return { avg90: prodAvg, acct90: avg90, prodSpend, bigProd, P, camps, tot, prevSpend, byType, countedRows, secondaryCount, dup, target, brand, gen, terms, hidden, brandShare, nvr, nvrTot, web, hasJourney, channels, chTot, enabled, idle, prods, prodRows, topSellers, sellers, spend90, shop90, trend };
+  }
+
+  function heroHtml(R) {
+    const lines = [];
+    const q = s => '“' + esc(s) + '”';
+    if (R.dup) lines.push(`Google is counting most sales twice. Two purchase tags both count as conversions, so the ${money0(R.dup.credited)} Google credited is about ${money0(R.dup.once)} counted once: roughly ${money2(R.dup.once / (R.tot.spend || 1))} back for every $1, not ${money2(R.tot.rev / (R.tot.spend || 1))}.`);
+    const s = R.byType['Search'], p = R.byType['Performance Max'];
+    if (s && p && s.spend > 50 && p.spend > 50) {
+      const rs = s.rev / s.spend, rp = p.rev / p.spend;
+      if (Math.max(rs, rp) >= 1.5 * Math.min(rs, rp)) {
+        const [hi, hiN, lo, loN] = rs > rp ? [s, 'Search campaigns', p, 'Performance Max'] : [p, 'Performance Max', s, 'Search campaigns'];
+        lines.push(`${hiN} returned ${money2(hi.rev / hi.spend)} for every $1; ${loN} returned ${money2(lo.rev / lo.spend)} and took ${pct0(lo.spend / R.tot.spend * 100)} of the ${money0(R.tot.spend)} budget.`);
+      }
+    }
+    const losing = R.camps.filter(c => c.spend >= 100 && c.rev < c.spend);
+    if (losing.length) lines.push(`<b>Losing money:</b> ${losing.slice(0, 2).map(c => `${esc(c.name)} spent ${money0(c.spend)} for ${money0(c.rev)} in sales`).join('; ')}.`);
+    if (R.brandShare != null && R.brandShare >= 40) {
+      const top = R.terms.filter(t => t.brand && t.conv > 0).slice(0, 2).map(t => q(t.term)).join(', ');
+      lines.push(`<b>${pct0(R.brandShare)} of Google-credited sales</b> came from shoppers already searching for ${esc(GCFG.brand)}${top ? ` (${top})` : ''}, who would often have found the site anyway.`);
+    }
+    if (R.bigProd && R.prodSpend && R.bigProd.cost / R.prodSpend >= 0.4 && R.avg90 && R.bigProd.roas < 0.8 * R.avg90)
+      lines.push(`<b>${esc(R.bigProd.name)} takes ${pct0(R.bigProd.cost / R.prodSpend * 100)} of Shopping product spend</b> (${money0(R.bigProd.cost)} in 90 days) at ${x2(R.bigProd.roas)}, below the ${x2(R.avg90)} average for Shopping product ads.`);
+    const best = R.sellers[0];
+    if (best && best.cost === 0 && best.rev > 0) lines.push(`<b>${esc(best.name)}</b> is the top website seller (${money0(best.rev)} from ${best.orders} orders in the last 90 days) but got no Shopping ad time.${R.spend90 ? ` Only ${money0(R.shop90)} of the ${money0(R.spend90)} spent in that time went to product ads.` : ''}`);
+    if (R.hasJourney && R.web.all.n && !R.web.tagged.n && R.tot.conv > 0) lines.push(`Shopify can't see which orders came from an ad: none of the ${R.web.all.n.toLocaleString()} website orders carried an ad tag, because the ad links have no tracking tags.`);
+    if (!lines.length) lines.push(R.tot.spend ? `Nothing stands out this period: ${money0(R.tot.spend)} spent for ${money0(R.tot.rev)} in Google-credited sales.` : 'No Google Ads spend in this period.');
+    const chips = [];
+    if (R.tot.spend) chips.push(`Spend: ${money0(R.tot.spend)} across ${R.camps.filter(c => c.spend > 0).length} campaign${R.camps.filter(c => c.spend > 0).length === 1 ? '' : 's'}`);
+    if (R.channels[0] && R.chTot) chips.push(`${R.channels[0].ch === 'search' ? 'Google Search' : R.channels[0].ch}: ${pct0(R.channels[0].spend / R.chTot * 100)} of spend`);
+    if (R.nvrTot) chips.push(`New customers: ${pct0((R.nvr.new || 0) / R.nvrTot * 100)} of Google-credited sales`);
+    if (R.idle.length) chips.push(`${R.idle.length} campaign${R.idle.length > 1 ? 's' : ''} switched on with no spend`);
+    const [main, ...rest] = lines;
+    return `<div class="ai-hero">
+      <div class="ai-hero-top"><span>Biggest Google Ads findings</span><span>Worked out automatically from ${esc(R.P.label)} Google Ads and Shopify data</span></div>
+      <div class="ai-hero-main">${main}</div>${rest.length ? `<div class="ai-hero-sub">${rest.map(l => `<div style="margin-top:6px;">${l}</div>`).join('')}</div>` : ''}
+      <div class="ai-hero-chips">${chips.map(c => `<span>${esc(c)}</span>`).join('')}</div>
+    </div>`;
+  }
+
+  function kpisHtml(R) {
+    const k = (label, val, sub, warn) => `<div class="ai-kpi"${warn ? ' style="border-top-color:#c2551a;"' : ''}><div class="kpi-label">${label}</div><div class="ai-big">${val}</div><div class="ai-small">${sub}</div></div>`;
+    const chg = R.prevSpend ? (R.tot.spend - R.prevSpend) / R.prevSpend * 100 : null;
+    const out = [k('Ad spend', money0(R.tot.spend), R.prevSpend ? `Previous period ${money0(R.prevSpend)}${chg != null && !R.P.partial ? ` · ${chg >= 0 ? '+' : '−'}${Math.abs(Math.round(chg))}%` : ''}` : '&nbsp;')];
+    out.push(k('Sales Google credits', money0(R.tot.rev), `${R.tot.spend ? x2(R.tot.rev / R.tot.spend) + ' return · ' : ''}${(Math.round(R.tot.conv * 10) / 10).toLocaleString()} conversions`));
+    if (R.dup) out.push(k('Sales counted once', money0(R.dup.once), `<span class="ai-low">${x2(R.dup.once / (R.tot.spend || 1))} return</span> · the larger of the two purchase tags`, true));
+    if (R.brandShare != null) out.push(k('Brand-search share', pct0(R.brandShare), `of Google-credited sales came from searches for ${esc(GCFG.brand)}`));
+    if (R.nvrTot) out.push(k('New customers', pct0((R.nvr.new || 0) / R.nvrTot * 100), `of Google-credited sales · ${pct0((R.nvr.returning || 0) / R.nvrTot * 100)} returning`));
+    out.push(k('Cost per click', R.tot.clicks ? money2(R.tot.spend / R.tot.clicks) : '—', `${R.tot.clicks.toLocaleString()} clicks`));
+    return `<div class="ai-kpis">${out.join('')}</div>`;
+  }
+
+  const table = (head, rows) => `<div style="overflow-x:auto;"><table class="data-table"><thead><tr>${head.map(h => `<th${/^n:/.test(h) ? ' style="text-align:right;"' : ''}>${esc(h.replace(/^n:/, ''))}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${head.length}" style="color:var(--muted);">No data for this period.</td></tr>`}</tbody></table></div>`;
+  const tdn = v => `<td style="text-align:right;white-space:nowrap;">${v}</td>`;
+  const bar = (label, pctv, right, cls) => `<div style="display:grid;grid-template-columns:8.5em minmax(0,1fr) 8em;gap:10px;align-items:center;font-size:12.5px;margin-top:8px;"><span>${esc(label)}</span><div class="ai-bar ${cls || ''}"><div style="width:${Math.max(0, Math.min(100, pctv))}%"></div></div><span style="text-align:right;color:var(--muted);">${right}</span></div>`;
+
+  function trackingHtml(R) {
+    const rows = R.countedRows.sort((a, b) => b.val - a.val).map(a => `<tr><td>${esc(a.label)}</td><td>${chip(a.cat === 'purchase' && R.dup ? 'opp' : 'nodata', a.primary ? 'Yes · used for bidding' : 'Yes')}</td>${tdn((Math.round(a.conv * 100) / 100).toLocaleString())}${tdn(money2(a.val))}</tr>`);
+    if (R.secondaryCount) rows.push(`<tr><td>Add to cart, checkout, page views and other steps (${R.secondaryCount} actions)</td><td>${chip('strong', 'No · reporting only')}</td>${tdn('—')}${tdn('—')}</tr>`);
+    const call = R.dup
+      ? `<div class="ai-callout opp"><b>Both purchase tags record the same order.</b> ${esc(R.dup.a.label)} recorded ${money0(R.dup.a.val)} and ${esc(R.dup.b.label)} recorded ${money0(R.dup.b.val)} for the same sales.${R.target ? ` The campaign aims for a ${R.target}% return using these doubled numbers, so Google believes it is on target when the return counted once is about ${Math.round(R.dup.once / (R.tot.spend || 1) * 100)}%.` : ''} Setting one of the two purchase tags to “secondary” in Google Ads fixes the count going forward.</div>`
+      : `<div class="ai-callout good">One purchase action counts as a sale, so each order is counted once.</div>`;
+    return `<div class="ppc-card"><h3 class="ai-h2">Is Google counting sales correctly?</h3><div class="ai-intro">Every Google Ads number on this page rests on what Google counts as a conversion. These are the actions that count, for ${esc(R.P.label)}.</div>
+      ${table(['Conversion action', 'Counts as a sale?', 'n:Conversions', 'n:Value'], rows)}${call}</div>`;
+  }
+
+  function searchHtml(R) {
+    const tv = R.brand.val + R.gen.val;
+    const rows = R.terms.slice(0, 8).map(t => `<tr><td>${esc(t.term === '(uncategorized)' ? '(searches Google won’t name)' : t.term)}</td><td>${chip(t.brand ? 'nodata' : 'strong', t.brand ? 'Brand' : 'Generic')}</td>${tdn(t.clicks.toLocaleString())}${tdn((Math.round(t.conv * 10) / 10).toLocaleString())}${tdn(money0(t.val))}</tr>`);
+    const hidden = R.hidden && R.gen.clicks ? `<div class="ai-callout info">Google hides most generic search terms in Performance Max (${Math.round(R.hidden.clicks).toLocaleString()} of ${Math.round(R.gen.clicks).toLocaleString()} generic clicks), so this is as detailed as the data gets.</div>` : '';
+    return `<div class="ppc-card"><h3 class="ai-h2">Brand searches vs new-customer searches</h3><div class="ai-intro">Performance Max search terms. Brand searches are shoppers already typing ${esc(GCFG.brand)}.</div>
+      ${tv ? bar('Brand searches', R.brand.val / tv * 100, `${money0(R.brand.val)} · ${pct0(R.brand.val / tv * 100)}`) + bar('Generic searches', R.gen.val / tv * 100, `${money0(R.gen.val)} · ${pct0(R.gen.val / tv * 100)}`, 'good') : '<div class="ai-small">No Performance Max search terms for this period.</div>'}
+      <div style="margin-top:14px;">${table(['Search', 'Type', 'n:Clicks', 'n:Conv.', 'n:Sales'], rows)}</div>${hidden}</div>`;
+  }
+
+  function customersHtml(R) {
+    const n = R.nvrTot;
+    const w = R.web;
+    const web = R.hasJourney && w.all.n ? `<div class="ai-flabel" style="margin-top:16px;">All website orders (Shopify)</div>${bar('Returning', w.ret.n / w.all.n * 100, `${w.ret.n.toLocaleString()} of ${w.all.n.toLocaleString()} · ${pct0(w.ret.n / w.all.n * 100)}`)}${bar('Subscription', w.sub.n / w.all.n * 100, `${w.sub.n.toLocaleString()} of ${w.all.n.toLocaleString()} · ${pct0(w.sub.n / w.all.n * 100)}`)}` : '';
+    const newP = n ? (R.nvr.new || 0) / n * 100 : 0, retWeb = R.hasJourney && w.all.n ? w.ret.n / w.all.n * 100 : null;
+    const call = n && retWeb != null ? (newP > 100 - retWeb ? `<div class="ai-callout good">Ads lean toward new customers (${pct0(newP)}) while the website as a whole runs ${pct0(retWeb)} returning, which is what ads should be doing.</div>` : `<div class="ai-callout opp">Ads are mostly reaching people who already buy (${pct0(100 - newP)} returning), so they add fewer new customers than they appear to.</div>`) : '';
+    return `<div class="ppc-card"><h3 class="ai-h2">New vs returning customers</h3><div class="ai-intro">Google's own split of the sales it credits, next to all website orders in the same period.</div>
+      <div class="ai-flabel">Google-credited sales</div>
+      ${n ? ['new', 'returning', 'unknown'].filter(k => R.nvr[k]).map(k => bar(k.charAt(0).toUpperCase() + k.slice(1), R.nvr[k] / n * 100, `${money0(R.nvr[k])} · ${pct0(R.nvr[k] / n * 100)}`, k === 'new' ? 'good' : '')).join('') : '<div class="ai-small">Google has no new vs returning split for this period.</div>'}
+      ${web}${call}</div>`;
+  }
+
+  function channelsHtml(R) {
+    const nm = { search: 'Google Search & Shopping', 'search partners': 'Search partners', youtube: 'YouTube', content: 'Display network', discover: 'Discover', gmail: 'Gmail', mixed: 'Mixed', maps: 'Maps' };
+    const rows = R.channels.map(c => `<tr><td>${esc(nm[c.ch] || c.ch)}</td>${tdn(money2(c.spend))}${tdn(c.clicks.toLocaleString())}${tdn(money0(c.val))}${tdn(c.spend >= 1 && c.val ? x2(c.val / c.spend) : '—')}</tr>`);
+    const top = R.channels[0];
+    const call = top && R.chTot && top.spend / R.chTot >= 0.9 ? `<div class="ai-callout info">Almost the whole budget (${pct0(top.spend / R.chTot * 100)}) goes to ${esc(nm[top.ch] || top.ch)}. Video and image ads are barely being shown.</div>` : '';
+    return `<div class="ppc-card"><h3 class="ai-h2">Where the ads run</h3><div class="ai-intro">Spend by Google network for ${esc(R.P.label)}.</div>${table(['Channel', 'n:Spend', 'n:Clicks', 'n:Sales', 'n:Return'], rows)}${call}</div>`;
+  }
+
+  function checkHtml(R) {
+    const bidName = b => ({ MAXIMIZE_CONVERSION_VALUE: 'Most sales value', MAXIMIZE_CONVERSIONS: 'Most conversions (count, not value)', TARGET_SPEND: 'Spend the budget (most clicks)', TARGET_ROAS: 'Target return', TARGET_CPA: 'Target cost per sale', MANUAL_CPC: 'Manual bids', MANUAL_CPM: 'Manual bids (per 1,000 views)' }[b] || String(b || '').toLowerCase().replace(/_/g, ' '));
+    const rows = R.enabled.sort((a, b) => b.spend - a.spend).map(e => {
+      const tr = (String(e.detail).match(/target ROAS (\d+)%/) || [])[1];
+      return `<tr><td>${esc(e.name)}</td><td>${esc(bidName(e.bid))}${tr ? `, ${tr}% target return` : ''}</td><td>${e.spend >= 1 ? chip('strong', money0(e.spend) + ' spent') : chip('opp', 'On, no spend')}</td></tr>`;
+    });
+    const call = R.idle.length ? `<div class="ai-callout opp">${R.idle.length} campaign${R.idle.length > 1 ? 's are' : ' is'} switched on but spent nothing this period. Pausing ${R.idle.length > 1 ? 'them' : 'it'} stops ${R.idle.length > 1 ? 'them' : 'it'} from starting up again unexpectedly.</div>` : '';
+    return `<div class="ppc-card"><h3 class="ai-h2">Campaign check</h3><div class="ai-intro">Campaigns switched on right now and how Google is told to bid.</div>${table(['Campaign', 'Bidding', 'This period'], rows)}${call}</div>`;
+  }
+
+  function campaignsHtml(R) {
+    const rows = R.camps.map(c => {
+      const r = c.spend ? c.rev / c.spend : 0;
+      const lab = c.spend >= 20 && c.rev === 0 ? chip('opp', 'No sales') : c.spend >= 20 && r < 1 ? chip('opp', 'Losing money') : c.spend >= 20 && r >= 3 ? chip('strong', 'Strong') : '';
+      return `<tr><td>${esc(c.name)}</td><td>${esc(c.type)}</td>${tdn(money2(c.spend))}${tdn(c.clicks.toLocaleString())}${tdn(money2(c.rev))}${tdn(c.spend ? `<span class="${r < 1 ? 'ai-low' : r >= 3 ? 'ai-good' : ''}">${x2(r)}</span>` : '—')}<td>${lab}</td></tr>`;
+    });
+    return `<div class="ppc-card"><h3 class="ai-h2">Campaigns ranked by spend</h3><div class="ai-intro">${esc(R.P.label)}. Return = sales Google credits ÷ spend.</div>${table(['Campaign', 'Type', 'n:Spend', 'n:Clicks', 'n:Sales', 'n:Return', ''], rows)}</div>`;
+  }
+
+  function productsHtml(R) {
+    const rows = R.prodRows.map(p => {
+      const lab = p.cost === 0 ? (p === R.sellers[0] || R.sellers.indexOf(p) < 3 ? chip('opp', 'Not advertised') : '') : p.cost >= 20 && p.val === 0 ? chip('opp', 'No sales') : p.cost >= 20 && p.roas >= 1.3 * R.avg90 ? chip('strong', 'Strong') : p.cost >= 20 && p.roas && p.roas < 0.7 * R.avg90 ? chip('opp', 'Low return') : p.cost < 20 && !p.val ? chip('nodata', 'Too early') : '';
+      return `<tr><td>${esc(p.name)}</td>${tdn(p.cost ? money2(p.cost) : '—')}${tdn(p.cost ? money2(p.val) : '—')}${tdn(p.cost && p.val ? `<span class="${p.roas >= 1.3 * R.avg90 ? 'ai-good' : p.roas < 0.7 * R.avg90 ? 'ai-low' : ''}">${x2(p.roas)}</span>` : '—')}${tdn(p.orders.toLocaleString())}${tdn(money2(p.rev))}${tdn(p.ret == null ? '—' : p.ret + '%')}${tdn(p.sub == null ? '—' : p.sub + '%')}<td>${lab}</td></tr>`;
+    });
+    const missing = R.topSellers.filter(p => R.sellers.indexOf(p) < 3).slice(0, 2);
+    const strong = R.prods.filter(p => p.cost > 0 && p.roas >= 1.3 * R.avg90 && p.roas >= 3).sort((a, b) => b.roas - a.roas)[0];
+    const call = (missing.length || strong) ? `<div class="ai-callout opp">${missing.length ? `${missing.map(p => esc(p.name)).join(' and ')} ${missing.length > 1 ? 'bring' : 'brings'} in much of the website's sales but ${missing.length > 1 ? 'get' : 'gets'} no Shopping ad time. ${missing.length > 1 ? 'Are they' : 'Is it'} in the product feed and in the Performance Max listing group? ` : ''}${strong ? `${esc(strong.name)} returned ${x2(strong.roas)} on ${money0(strong.cost)} and could take more budget.` : ''}</div>` : '';
+    return `<div class="ppc-card"><h3 class="ai-h2">What the ads push vs what sells</h3><div class="ai-intro">Last 90 days. Google spend and sales come from Shopping product ads; website orders come from Shopify. Labels compare each product with the ${x2(R.avg90)} average across all Shopping product ads.</div>
+      ${table(['Product', 'n:Google spend', 'n:Google sales', 'n:Return', 'n:Website orders', 'n:Website sales', 'n:Returning', 'n:Subscription', ''], rows)}${call}</div>`;
+  }
+
+  function trendHtml(R) {
+    const max = Math.max(1, ...R.trend.flatMap(m => [m.spend, m.rev]));
+    const cols = R.trend.map(m => `<div style="display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end;">
+      <div style="display:flex;gap:4px;align-items:flex-end;height:170px;width:100%;justify-content:center;">
+        <div title="Spend ${money0(m.spend)}" style="width:40%;max-width:26px;border-radius:4px 4px 0 0;background:#c9d0e2;height:${m.spend / max * 100}%;"></div>
+        <div title="Sales ${money0(m.rev)}" style="width:40%;max-width:26px;border-radius:4px 4px 0 0;background:var(--navy);height:${m.rev / max * 100}%;"></div>
+      </div>
+      <div class="ai-small" style="text-align:center;margin:0;"><b style="color:var(--navy);display:block;">${m.spend ? x2(m.rev / m.spend) : '—'}</b>${MSHORT[+m.ym.slice(5, 7) - 1]}${m.partial ? '*' : ''}</div></div>`).join('');
+    return `<div class="ppc-card"><h3 class="ai-h2">Spend vs sales Google credits, by month</h3><div class="ai-intro">Return shown under each month. * month to date.</div>
+      <div style="display:flex;gap:16px;font-size:12px;color:var(--muted);margin-bottom:4px;"><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#c9d0e2;margin-right:6px;"></i>Spend</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--navy);margin-right:6px;"></i>Sales Google credits</span></div>
+      <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;align-items:end;height:220px;margin-top:6px;">${cols}</div></div>`;
+  }
+
+  function render() {
+    const root = document.getElementById('gi-root');
+    if (!root || !G.data) return;
+    const R = compute(G.data, G.period);
+    const pills = [['mtd', 'This month'], ['lastFull', 'Last full month'], ['last3', 'Last 3 months']]
+      .map(([k, l]) => `<button type="button" class="ai-pill${G.period === k ? ' active' : ''}" onclick="window._giPeriod('${k}')">${l}</button>`).join('');
+    root.innerHTML = `<div class="ai-filters"><div class="ai-filter"><span class="ai-flabel">Period</span><div class="ai-pills">${pills}</div></div>
+        <div class="ai-filter"><span class="ai-flabel">Source</span><span class="ai-small" style="margin:0;">Website · Google Ads</span></div></div>
+      ${heroHtml(R)}${kpisHtml(R)}${trackingHtml(R)}
+      <div class="ai-twocol" style="margin-bottom:16px;">${searchHtml(R)}${customersHtml(R)}</div>
+      ${campaignsHtml(R)}
+      <div class="ai-twocol" style="margin-bottom:16px;">${channelsHtml(R)}${checkHtml(R)}</div>
+      ${productsHtml(R)}${trendHtml(R)}`;
+  }
+
+  window._giPeriod = k => { G.period = k; render(); };
+  window.initGoogleInsights = function (force) {
+    if (G.data && !force) { render(); return Promise.resolve(); }
+    if (G.loading && !force) return G.loading;
+    G.loading = load().then(d => { G.data = d; render(); }).catch(e => {
+      console.warn('[GoogleInsights] load failed:', e.message);
+      const root = document.getElementById('gi-root');
+      if (root) root.innerHTML = '<div class="ppc-card" style="color:var(--danger);">Couldn’t load Google Ads data. Try refreshing the page.</div>';
+    });
+    return G.loading;
   };
 })();
 </script>
