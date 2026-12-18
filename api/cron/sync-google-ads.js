@@ -213,7 +213,14 @@ module.exports = async (req, res) => {
   const token        = await ensureTab(SHEET_ID, ADS_TAB, ADS_HEADERS);
   const existingRows = await readRows(SHEET_ID, ADS_TAB);
   const byKey = new Map();
+  // FIXED 2026-12-18 per Jaclyn — every day in this run's range is replaced
+  // in full. Rows used to be matched on date + campaign NAME, so a renamed
+  // campaign kept its old-name rows AND got new ones on re-pull (Skinuva's
+  // "Smart Shopping ALL COUNTRIES" → "Smart Shopping" doubled Jun–Sep spend).
+  const _d = v => { const s = String(v || '').trim(); const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : s.slice(0, 10); };
+  let replacedRows = 0;
   existingRows.forEach(r => {
+    if (_d(r.date) >= startDate && _d(r.date) <= endDate) { replacedRows++; return; }
     const key = `${r.date}||${r.campaign_name}`;
     if (key !== '||') byKey.set(key, r);
   });
