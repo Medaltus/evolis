@@ -760,7 +760,13 @@ module.exports = async (req, res) => {
         adType:              'sb', // ADDED 2026-09-04
         spend:               r.cost      || r.spend      || 0,
         sales14d:            r.sales     || r.sales14d    || 0,
-        unitsSoldClicks14d:  r.purchases || r.purchases14d || 0,
+        // FIXED 2026-12-18 per Jaclyn — SB ad UNITS now come from Amazon's
+        // unitsSold column (requested since today) instead of purchases
+        // (orders), so the Units (Ads) KPI matches the per-product table,
+        // which counts SB units. Falls back to purchases only for an old
+        // report that didn't carry unitsSold. (SB attribution is Amazon's
+        // 14-day window — the only one Amazon offers for Sponsored Brands.)
+        unitsSoldClicks14d:  (r.unitsSold != null ? r.unitsSold : (r.purchases || r.purchases14d)) || 0,
         orders:              r.purchases || 0, // ADDED 2026-12-16
       })),
       ...(sdCampRows || []).map(r => ({
