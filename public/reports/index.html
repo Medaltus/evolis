@@ -27956,7 +27956,7 @@ window.addEventListener('load', async () => {
     const [ins, ads, shop, master] = await Promise.all([get(GCFG.gids.insights), get(GCFG.gids.ads), get(GCFG.gids.shopping),
       fetch(`https://docs.google.com/spreadsheets/d/${GCFG.masterId}/export?format=csv&gid=164358627`).then(r => r.ok ? r.text() : '').catch(() => '')]);
     const insights = parseCsv(ins).map(r => ({ ...r, period: r.period === 'current' || r.period === 'last 90 days' ? r.period : ymNorm(r.period) }));
-    const adRows = parseCsv(ads).map(r => ({ date: dNorm(r.date), campaign: String(r.campaign_name || '').replace(/^'/, ''), clicks: num(r.clicks), spend: num(r.spend), conv: num(r.conversions), rev: num(r.revenue) }));
+    const adRows = parseCsv(ads).map(r => ({ date: dNorm(r.date), campaign: String(r.campaign_name || '').replace(/^'/, ''), clicks: num(r.clicks), spend: num(r.spend), conv: num(r.conversions), rev: num(r.revenue), revAll: String(r.google_revenue_all == null ? '' : r.google_revenue_all).trim() !== '' ? num(r.google_revenue_all) : num(r.revenue) }));
     const shopRows = parseCsv(shop).map(r => ({ date: dNorm(r.date), spend: num(r.spend) }));
     const names = {};
     parseCsv(master).forEach(r0 => {
@@ -27990,11 +27990,12 @@ window.addEventListener('load', async () => {
     };
     const camp = new Map();
     D.adRows.filter(r => inMonths(r, P.months)).forEach(r => {
-      const a = camp.get(r.campaign) || { name: r.campaign, type: typeOf(r.campaign), spend: 0, clicks: 0, conv: 0, rev: 0 };
-      a.spend += r.spend; a.clicks += r.clicks; a.conv += r.conv; a.rev += r.rev; camp.set(r.campaign, a);
+      const a = camp.get(r.campaign) || { name: r.campaign, type: typeOf(r.campaign), spend: 0, clicks: 0, conv: 0, rev: 0, revAll: 0 };
+      a.spend += r.spend; a.clicks += r.clicks; a.conv += r.conv; a.rev += r.rev; a.revAll += r.revAll; camp.set(r.campaign, a);
     });
     const camps = [...camp.values()].filter(c => c.spend > 0 || c.rev > 0).sort((a, b) => b.spend - a.spend);
-    const tot = camps.reduce((t, c) => ({ spend: t.spend + c.spend, clicks: t.clicks + c.clicks, conv: t.conv + c.conv, rev: t.rev + c.rev }), { spend: 0, clicks: 0, conv: 0, rev: 0 });
+    // rev = each sale counted once (ads tab `revenue`, 2026-12-18); revAll = Google's own total (google_revenue_all)
+    const tot = camps.reduce((t, c) => ({ spend: t.spend + c.spend, clicks: t.clicks + c.clicks, conv: t.conv + c.conv, rev: t.rev + c.rev, revAll: t.revAll + c.revAll }), { spend: 0, clicks: 0, conv: 0, rev: 0, revAll: 0 });
     const prevSpend = D.adRows.filter(r => inMonths(r, P.prev)).reduce((s, r) => s + r.spend, 0);
     const byType = {};
     camps.forEach(c => { const t = byType[c.type] || (byType[c.type] = { spend: 0, rev: 0 }); t.spend += c.spend; t.rev += c.rev; });
@@ -28012,7 +28013,7 @@ window.addEventListener('load', async () => {
     let dup = null;
     if (purchases.length >= 2) {
       const [a, b] = purchases;
-      if (b.val >= a.val * 0.6) dup = { a, b, once: a.val, credited: purchases.reduce((s, p) => s + p.val, 0) };
+      if (b.val >= a.val * 0.6) dup = { a, b };
     }
     // bidding target of the campaign spending the most this period
     const target = settings.filter(s => /status ENABLED/.test(s.detail)).map(s => ({ t: (String(s.detail).match(/target ROAS (\d+)%/) || [])[1], sp: (camp.get(s.campaign) || {}).spend || 0 }))
@@ -28074,13 +28075,17 @@ window.addEventListener('load', async () => {
     const prodSpend = prods.reduce((s, p) => s + p.cost, 0);
     const prodAvg = prodSpend ? prods.reduce((s, p) => s + p.val, 0) / prodSpend : 0; // Shopping product ads' own average return, 90 days
     const bigProd = prods.filter(p => p.cost > 0).sort((a, b) => b.cost - a.cost)[0];
+    if (dup) {
+      dup.credited = tot.revAll || purchases.reduce((s, p) => s + p.val, 0);
+      dup.once = tot.revAll > tot.rev + 0.5 ? tot.rev : dup.a.val;
+    }
     return { avg90: prodAvg, acct90: avg90, prodSpend, bigProd, P, camps, tot, prevSpend, byType, countedRows, secondaryCount, dup, target, brand, gen, terms, hidden, brandShare, nvr, nvrTot, web, hasJourney, channels, chTot, enabled, idle, prods, prodRows, topSellers, sellers, spend90, shop90, trend };
   }
 
   function heroHtml(R) {
     const lines = [];
     const q = s => '“' + esc(s) + '”';
-    if (R.dup) lines.push(`Google is counting most sales twice. Two purchase tags both count as conversions, so the ${money0(R.dup.credited)} Google credited is about ${money0(R.dup.once)} counted once: roughly ${money2(R.dup.once / (R.tot.spend || 1))} back for every $1, not ${money2(R.tot.rev / (R.tot.spend || 1))}.`);
+    if (R.dup) lines.push(`Google is counting most sales twice. Two purchase tags both count as conversions, so the ${money0(R.dup.credited)} Google credited is about ${money0(R.dup.once)} counted once: roughly ${money2(R.dup.once / (R.tot.spend || 1))} back for every $1, not ${money2(R.dup.credited / (R.tot.spend || 1))}. Sales on this dashboard and the Hub now count each sale once.`);
     const s = R.byType['Search'], p = R.byType['Performance Max'];
     if (s && p && s.spend > 50 && p.spend > 50) {
       const rs = s.rev / s.spend, rp = p.rev / p.spend;
@@ -28118,8 +28123,8 @@ window.addEventListener('load', async () => {
     const k = (label, val, sub, warn) => `<div class="ai-kpi"${warn ? ' style="border-top-color:#c2551a;"' : ''}><div class="kpi-label">${label}</div><div class="ai-big">${val}</div><div class="ai-small">${sub}</div></div>`;
     const chg = R.prevSpend ? (R.tot.spend - R.prevSpend) / R.prevSpend * 100 : null;
     const out = [k('Ad spend', money0(R.tot.spend), R.prevSpend ? `Previous period ${money0(R.prevSpend)}${chg != null && !R.P.partial ? ` · ${chg >= 0 ? '+' : '−'}${Math.abs(Math.round(chg))}%` : ''}` : '&nbsp;')];
-    out.push(k('Sales Google credits', money0(R.tot.rev), `${R.tot.spend ? x2(R.tot.rev / R.tot.spend) + ' return · ' : ''}${(Math.round(R.tot.conv * 10) / 10).toLocaleString()} conversions`));
-    if (R.dup) out.push(k('Sales counted once', money0(R.dup.once), `<span class="ai-low">${x2(R.dup.once / (R.tot.spend || 1))} return</span> · the larger of the two purchase tags`, true));
+    out.push(k('Sales Google credits', money0(R.tot.revAll), `${R.tot.spend ? x2(R.tot.revAll / R.tot.spend) + ' return · ' : ''}${(Math.round(R.tot.conv * 10) / 10).toLocaleString()} conversions`));
+    if (R.dup) out.push(k('Sales counted once', money0(R.dup.once), `<span class="ai-low">${x2(R.dup.once / (R.tot.spend || 1))} return</span> · the figure used for ad sales on the dashboard and Hub`, true));
     if (R.brandShare != null) out.push(k('Brand-search share', pct0(R.brandShare), `of Google-credited sales came from searches for ${esc(GCFG.brand)}`));
     if (R.nvrTot) out.push(k('New customers', pct0((R.nvr.new || 0) / R.nvrTot * 100), `of Google-credited sales · ${pct0((R.nvr.returning || 0) / R.nvrTot * 100)} returning`));
     out.push(k('Cost per click', R.tot.clicks ? money2(R.tot.spend / R.tot.clicks) : '—', `${R.tot.clicks.toLocaleString()} clicks`));
@@ -28134,7 +28139,7 @@ window.addEventListener('load', async () => {
     const rows = R.countedRows.sort((a, b) => b.val - a.val).map(a => `<tr><td>${esc(a.label)}</td><td>${chip(a.cat === 'purchase' && R.dup ? 'opp' : 'nodata', a.primary ? 'Yes · used for bidding' : 'Yes')}</td>${tdn((Math.round(a.conv * 100) / 100).toLocaleString())}${tdn(money2(a.val))}</tr>`);
     if (R.secondaryCount) rows.push(`<tr><td>Add to cart, checkout, page views and other steps (${R.secondaryCount} actions)</td><td>${chip('strong', 'No · reporting only')}</td>${tdn('—')}${tdn('—')}</tr>`);
     const call = R.dup
-      ? `<div class="ai-callout opp"><b>Both purchase tags record the same order.</b> ${esc(R.dup.a.label)} recorded ${money0(R.dup.a.val)} and ${esc(R.dup.b.label)} recorded ${money0(R.dup.b.val)} for the same sales.${R.target ? ` The campaign aims for a ${R.target}% return using these doubled numbers, so Google believes it is on target when the return counted once is about ${Math.round(R.dup.once / (R.tot.spend || 1) * 100)}%.` : ''} Setting one of the two purchase tags to “secondary” in Google Ads fixes the count going forward.</div>`
+      ? `<div class="ai-callout opp"><b>Both purchase tags record the same order.</b> ${esc(R.dup.a.label)} recorded ${money0(R.dup.a.val)} and ${esc(R.dup.b.label)} recorded ${money0(R.dup.b.val)} for the same sales.${R.target ? ` The campaign aims for a ${R.target}% return using these doubled numbers, so Google believes it is on target when the return counted once is about ${Math.round(R.dup.once / (R.tot.spend || 1) * 100)}%.` : ''} Ad sales on this dashboard and the Hub already count each sale once; setting one of the two tags to “secondary” in Google Ads would fix Google's own reports and bidding.</div>`
       : `<div class="ai-callout good">One purchase action counts as a sale, so each order is counted once.</div>`;
     return `<div class="ppc-card"><h3 class="ai-h2">Is Google counting sales correctly?</h3><div class="ai-intro">Every Google Ads number on this page rests on what Google counts as a conversion. These are the actions that count, for ${esc(R.P.label)}.</div>
       ${table(['Conversion action', 'Counts as a sale?', 'n:Conversions', 'n:Value'], rows)}${call}</div>`;
@@ -28185,7 +28190,7 @@ window.addEventListener('load', async () => {
       const lab = c.spend >= 20 && c.rev === 0 ? chip('opp', 'No sales') : c.spend >= 20 && r < 1 ? chip('opp', 'Losing money') : c.spend >= 20 && r >= 3 ? chip('strong', 'Strong') : '';
       return `<tr><td>${esc(c.name)}</td><td>${esc(c.type)}</td>${tdn(money2(c.spend))}${tdn(c.clicks.toLocaleString())}${tdn(money2(c.rev))}${tdn(c.spend ? `<span class="${r < 1 ? 'ai-low' : r >= 3 ? 'ai-good' : ''}">${x2(r)}</span>` : '—')}<td>${lab}</td></tr>`;
     });
-    return `<div class="ppc-card"><h3 class="ai-h2">Campaigns ranked by spend</h3><div class="ai-intro">${esc(R.P.label)}. Return = sales Google credits ÷ spend.</div>${table(['Campaign', 'Type', 'n:Spend', 'n:Clicks', 'n:Sales', 'n:Return', ''], rows)}</div>`;
+    return `<div class="ppc-card"><h3 class="ai-h2">Campaigns ranked by spend</h3><div class="ai-intro">${esc(R.P.label)}. Return = sales ÷ spend${R.dup ? ', with each sale counted once' : ''}.</div>${table(['Campaign', 'Type', 'n:Spend', 'n:Clicks', 'n:Sales', 'n:Return', ''], rows)}</div>`;
   }
 
   function productsHtml(R) {
@@ -28208,8 +28213,8 @@ window.addEventListener('load', async () => {
         <div title="Sales ${money0(m.rev)}" style="width:40%;max-width:26px;border-radius:4px 4px 0 0;background:var(--navy);height:${m.rev / max * 100}%;"></div>
       </div>
       <div class="ai-small" style="text-align:center;margin:0;"><b style="color:var(--navy);display:block;">${m.spend ? x2(m.rev / m.spend) : '—'}</b>${MSHORT[+m.ym.slice(5, 7) - 1]}${m.partial ? '*' : ''}</div></div>`).join('');
-    return `<div class="ppc-card"><h3 class="ai-h2">Spend vs sales Google credits, by month</h3><div class="ai-intro">Return shown under each month. * month to date.</div>
-      <div style="display:flex;gap:16px;font-size:12px;color:var(--muted);margin-bottom:4px;"><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#c9d0e2;margin-right:6px;"></i>Spend</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--navy);margin-right:6px;"></i>Sales Google credits</span></div>
+    return `<div class="ppc-card"><h3 class="ai-h2">Spend vs ad sales, by month</h3><div class="ai-intro">Return shown under each month${R.dup ? '; each sale counted once' : ''}. * month to date.</div>
+      <div style="display:flex;gap:16px;font-size:12px;color:var(--muted);margin-bottom:4px;"><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#c9d0e2;margin-right:6px;"></i>Spend</span><span><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--navy);margin-right:6px;"></i>Ad sales</span></div>
       <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:10px;align-items:end;height:220px;margin-top:6px;">${cols}</div></div>`;
   }
 
