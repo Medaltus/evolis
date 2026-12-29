@@ -453,12 +453,6 @@
     },
     "api/cron/*.js": {
       "maxDuration": 300
-    },
-    "api/cron/ads-change-snapshot.js": {
-      "maxDuration": 300
-    },
-    "api/ads-change-log-import.js": {
-      "maxDuration": 300
     }
   },
   "routes": [
