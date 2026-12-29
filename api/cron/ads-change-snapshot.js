@@ -18,6 +18,10 @@
  * The time on a change is the snapshot time: the change happened at some
  * point since the previous run (daily, so within a day).
  *
+ * Keywords, targets, negatives and ad groups are tracked inside ENABLED
+ * campaigns only (paused campaigns hold 100k+ keywords); campaign status,
+ * budget and placement changes are tracked for every campaign.
+ *
  * The snapshot itself lives in the same sheet, tab "ads_snapshot" (NewDerm)
  * / "ads_snapshot_hol" (High On Love), one row per entity. The first run for
  * an account only saves the snapshot (nothing to compare with yet). An entity
@@ -38,9 +42,9 @@ const { discoverProfileId } = require('./_ads-detail-common');
 const { upsertChanges } = require('../_ads-change-log');
 
 const AD_API = 'https://advertising-api.amazon.com';
-const SNAP_HEADERS = ['key', 'kind', 'ad_type', 'campaign_id', 'campaign_name', 'adgroup_id', 'adgroup_name',
-  'entity_id', 'target', 'match_type', 'state', 'bid', 'budget', 'placement_top', 'placement_rest', 'placement_product',
-  'updated_at'];
+// Names aren't stored (looked up from the live campaign / ad group lists at diff time) to keep the tab small.
+const SNAP_HEADERS = ['key', 'kind', 'ad_type', 'campaign_id', 'adgroup_id', 'entity_id', 'target', 'match_type',
+  'state', 'bid', 'budget', 'placement_top', 'placement_rest', 'placement_product'];
 const ACCOUNT_LABEL = { newderm: 'NewDerm', hol: 'HighOnLove' };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -185,12 +189,13 @@ async function snapshot(token, profileId) {
     rows.forEach(t => ents.push({ kind: 'sd_negative_target', ad_type: 'SD', campaign_id: t.campaignId, adgroup_id: t.adGroupId, entity_id: t.targetId, target: exprText(t.resolvedExpression || t.expression), state: up(t.state) }));
   });
 
-  ents.forEach(e => {
-    e.key = `${e.kind}|${e.entity_id}`;
-    e.campaign_name = camp[e.campaign_id] || '';
-    e.adgroup_name = e.adgroup_id ? (ag[e.adgroup_id] || '') : '';
-  });
-  return { ents, ok, errors };
+  // Keywords / targets / negatives / ad groups are only tracked inside ENABLED
+  // campaigns (NewDerm has 800+ paused campaigns and 100k+ keywords in them);
+  // campaigns themselves are always tracked so pausing / enabling is logged.
+  const enabled = new Set(ents.filter(e => /_campaign$/.test(e.kind) && e.state === 'ENABLED').map(e => String(e.campaign_id)));
+  const kept = ents.filter(e => /_campaign$/.test(e.kind) || enabled.has(String(e.campaign_id)));
+  kept.forEach(e => { e.key = `${e.kind}|${e.entity_id}`; });
+  return { ents: kept, ok, errors, camp, ag, enabled };
 }
 
 const num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);
@@ -199,6 +204,13 @@ const REMOVED_TYPE = k => /negative/.test(k) ? 'negative_removed' : /keyword/.te
 
 function diff(prev, cur, okKinds, ctx) {
   const changes = [];
+  const isCamp = k => /_campaign$/.test(k);
+  // Child rows only compare when their campaign was enabled in BOTH snapshots
+  // (otherwise pausing / re-enabling a campaign would look like every keyword was removed / added).
+  const enabledPrev = new Set(prev.filter(r => isCamp(r.kind) && r.state === 'ENABLED').map(r => String(r.campaign_id)));
+  const enabledNow = ctx.enabled;
+  const both = id => enabledPrev.has(String(id)) && enabledNow.has(String(id));
+  const nameOf = e => { e.campaign_name = ctx.camp[e.campaign_id] || ''; e.adgroup_name = e.adgroup_id ? (ctx.ag[e.adgroup_id] || '') : ''; return e; };
   const prevBy = new Map(prev.map(r => [r.key, r]));
   const curBy = new Map(cur.map(r => [r.key, r]));
   const base = (e, change_type, field, oldV, newV) => {
@@ -214,6 +226,8 @@ function diff(prev, cur, okKinds, ctx) {
   };
   for (const [k, e] of curBy) {
     if (!okKinds[e.kind]) continue;
+    if (!isCamp(e.kind) && !both(e.campaign_id)) continue;
+    nameOf(e);
     const p = prevBy.get(k);
     if (!p) { changes.push(base(e, ADDED_TYPE(e.kind), 'Added', '', e.bid ?? e.state)); continue; }
     if (String(p.state) !== String(e.state)) changes.push(base(e, /campaign/.test(e.kind) ? 'status' : 'target_status', 'Status', p.state, e.state));
@@ -225,6 +239,8 @@ function diff(prev, cur, okKinds, ctx) {
   }
   for (const [k, p] of prevBy) {
     if (!okKinds[p.kind] || curBy.has(k)) continue;
+    if (!isCamp(p.kind) && !both(p.campaign_id)) continue;
+    nameOf(p);
     changes.push(base(p, REMOVED_TYPE(p.kind), 'Removed', p.bid ?? p.state, 'Archived / removed'));
   }
   return changes;
@@ -241,10 +257,10 @@ module.exports = async (req, res) => {
   try {
     const token = await getAdToken();
     const profileId = await discoverProfileId(token, account);
-    const { ents, ok, errors } = await snapshot(token, profileId);
+    const { ents, ok, errors, camp, ag, enabled } = await snapshot(token, profileId);
     const tok = await ensureTab(sheets.advertising, SNAP_TAB, SNAP_HEADERS);
     const prev = (await readRows(sheets.advertising, SNAP_TAB).catch(() => [])) || [];
-    const ctx = { account: ACCOUNT_LABEL[account] || account, profileId, now, date: now.slice(0, 10) };
+    const ctx = { account: ACCOUNT_LABEL[account] || account, profileId, now, date: now.slice(0, 10), camp, ag, enabled };
     const changes = prev.length ? diff(prev, ents, ok, ctx) : [];
     const summary = changes.reduce((m, c) => { m[c.change_type] = (m[c.change_type] || 0) + 1; return m; }, {});
     const byKind = ents.reduce((m, e) => { m[e.kind] = (m[e.kind] || 0) + 1; return m; }, {});
@@ -254,7 +270,7 @@ module.exports = async (req, res) => {
     if (changes.length) logged = await upsertChanges(changes);
     // New snapshot: kinds that failed this run keep yesterday's rows so tomorrow still compares fairly.
     const keepPrev = prev.filter(r => !ok[r.kind]);
-    const rows = [...ents.map(e => ({ ...e, updated_at: now })), ...keepPrev];
+    const rows = [...ents, ...keepPrev];
     await replaceRows(sheets.advertising, SNAP_TAB, SNAP_HEADERS, rows.map(r => SNAP_HEADERS.map(h => r[h] ?? '')), tok);
     if (Object.keys(errors).length) await sendCronFailureAlert(CRON, `Some ad lists failed (skipped in today's diff): ${Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join(' | ').slice(0, 900)}`).catch(() => {});
     return res.status(200).json({ ok: true, account, entities: ents.length, firstRun: !prev.length, changes: changes.length, summary, logged: logged.added, errors });
