@@ -173,6 +173,25 @@ module.exports = async (req, res) => {
       await sleep(250);
     }
 
+    // Helium 10 Buy Box history (2026-12-29 per Jaclyn): the Products Cache
+    // "h10_buybox_history" tab (filled by api/h10-buybox-import.js) reaches back
+    // before our own offers tracking. Every Buy Box winner that isn't us joins
+    // that seller's listing history (first / last seen) on the dashboard tracker.
+    try {
+      ((await readRows(sheets.products, 'h10_buybox_history').catch(() => [])) || []).forEach(r => {
+        const id = String(r.buy_box_winner || '').trim();
+        if (!id || id === 'N/A' || String(r.winner_is_us).toUpperCase() === 'TRUE') return;
+        const d = isoDate(r.event_date); if (!d) return;
+        const market = String(r.marketplace || '').toUpperCase() === 'CA' ? 'Canada' : 'US';
+        const asin = String(r.asin || '').trim().toUpperCase();
+        const m = master.get(String(r.sku || '').trim().toUpperCase());
+        const hk = lKey(market, id, asin);
+        const h = history[hk] || (history[hk] = { first: d, last: d, brand: r.brand, sku: r.sku, name: (m && m.name) || '' });
+        if (d < h.first) h.first = d; if (d > h.last) h.last = d;
+        if (!h.name && m) h.name = m.name || '';
+      });
+    } catch (e) { console.warn('[alt-sellers-email] Helium 10 history skipped:', e.message); }
+
     // Dashboard tracker (2026-12-29): real runs only, never stops the email.
     let tracker = null;
     if ((!testTo.length && !preview) || trackOnly) {
