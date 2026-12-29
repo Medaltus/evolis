@@ -32,6 +32,15 @@
  *   ?preview=true            return the HTML (&as=… for someone's version)
  *   ?date=YYYY-MM-DD         report on a specific day (default: today, Eastern)
  *   ?force=true              send again even if today's already went out
+ *   ?trackOnly=true          just update the dashboard tracker, send nothing (ADDED 2026-12-29)
+ *
+ * Tracker (ADDED 2026-12-29 per Jaclyn, ported from VB Cosmetics): every real
+ * run also updates the alt_seller_tracker / alt_seller_listings tabs behind
+ * each brand dashboard's internal Alternate Sellers page (see
+ * _alt-seller-tracker.js). A tracker failure never stops the email.
+ * Authorized sellers: "yes" in the seller_names tab's "ignore" column (set
+ * from the dashboard page) leaves that seller out of this email; they are
+ * still tracked so the page can list them.
  *
  * Env: CRON_SECRET, ALERTS_API_KEY (Resend), SHEET_MASTER_SKU_LIST,
  *      optional SHEET_SF_PRODUCTS, FROM_EMAIL.
@@ -43,6 +52,7 @@ const brands = require('../config/brands');
 const sheets = require('../config/sheets');
 const { sendCronFailureAlert } = require('../_alerts');
 const { isoDate } = require('../_dates');
+const { updateTracker, lKey } = require('./_alt-seller-tracker');
 
 const SF_SHEET = process.env.SHEET_SF_PRODUCTS || '1eAkS2Jr30ewk57mP39wA9h6Z862pE1zlE9znTXsZi34';
 const OFFERS_SUFFIX = ' offers';
@@ -79,13 +89,14 @@ module.exports = async (req, res) => {
   const dateGiven = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || ''));
   const reportDate = dateGiven ? String(req.query.date) : todayEt();
   const prevDate = previousWeekday(reportDate);
+  const trackOnly = req.query.trackOnly === 'true';
 
   try {
     const token = await getSheetsToken('writer');
     const meta = await sheetsApi(token, 'GET', `/${SF_SHEET}?fields=sheets.properties(title)`);
     const tabs = new Set((meta.sheets || []).map(s => s.properties.title));
 
-    if (!testTo.length && !preview && !force && tabs.has(LOG_TAB)) {
+    if (!testTo.length && !preview && !force && !trackOnly && tabs.has(LOG_TAB)) {
       const log = await sheetsApi(token, 'GET', `/${SF_SHEET}/values/${rng(LOG_TAB, 'A2:A')}`);
       if ((log.values || []).some(r => String(r[0] || '').slice(0, 10) === reportDate)) {
         return res.status(200).json({ skipped: true, reason: `Alternate Sellers for ${reportDate} already sent` });
@@ -93,8 +104,13 @@ module.exports = async (req, res) => {
     }
 
     const master = await loadMaster();
-    const names = {};
-    (await readRows(sheets.products, 'seller_names').catch(() => []) || []).forEach(r => { if (r.seller_id && r.seller_name) names[String(r.seller_id).trim()] = String(r.seller_name).trim(); });
+    const names = {}, ignored = new Set();
+    (await readRows(sheets.products, 'seller_names').catch(() => []) || []).forEach(r => {
+      const id = String(r.seller_id || '').trim(); if (!id) return;
+      if (r.seller_name) names[id] = String(r.seller_name).trim();
+      if (/^(y|yes|true|x|1|ignore)$/i.test(String(r.ignore || '').trim())) ignored.add(id); // authorized (2026-12-29)
+    });
+    const sightings = [], history = {}; // for the dashboard tracker (2026-12-29)
 
     // ── Build each ASIN's picture ───────────────────────────────────────────
     const asinCards = []; // one per ASIN with other sellers today
@@ -106,23 +122,33 @@ module.exports = async (req, res) => {
       const ix = Object.fromEntries(head.map((h, i) => [String(h).trim(), i]));
       const get = (r, k) => r[ix[k]] ?? '';
       const firstSeen = {}; // asin|seller -> earliest date
+      const market = domainFor(brand.marketplaceId) === 'ca' ? 'Canada' : 'US';
       const byDay = { today: new Map(), prev: new Map() }; // asin -> rows
       for (const r of rows) {
         const d = isoDate(get(r, 'date')); const asin = String(get(r, 'asin')).trim().toUpperCase();
         if (!d || !asin) continue;
         const sid = String(get(r, 'seller_id')).trim();
-        if (sid && get(r, 'is_us') !== 'TRUE') { const k = `${asin}|${sid}`; if (!firstSeen[k] || d < firstSeen[k]) firstSeen[k] = d; }
+        if (sid && get(r, 'is_us') !== 'TRUE') {
+          const k = `${asin}|${sid}`; if (!firstSeen[k] || d < firstSeen[k]) firstSeen[k] = d;
+          const hk = lKey(market, sid, asin), h = history[hk] || (history[hk] = { first: d, last: d, brand: brand.id, sku: String(get(r, 'sku') || '').split('|')[0].trim() });
+          if (d < h.first) h.first = d; if (d > h.last) h.last = d;
+        }
         const bucket = d === reportDate ? byDay.today : d === prevDate ? byDay.prev : null;
         if (!bucket) continue;
         if (!bucket.has(asin)) bucket.set(asin, []);
         bucket.get(asin).push(r);
       }
       for (const [asin, list] of byDay.today) {
-        const others = list.filter(r => get(r, 'is_us') !== 'TRUE' && get(r, 'seller_id'));
-        if (!others.length) continue;
+        const allOthers = list.filter(r => get(r, 'is_us') !== 'TRUE' && get(r, 'seller_id'));
+        if (!allOthers.length) continue;
         const skus = String(get(list[0], 'sku') || '').split('|').map(s => s.trim()).filter(Boolean);
         const m = skus.map(s => master.get(s.toUpperCase())).find(x => x && x.status === 'LIVE');
         if (!m) continue; // master list is the source of truth
+        allOthers.forEach(r => sightings.push({ market, sellerId: String(get(r, 'seller_id')).trim(), asin, brand: brand.id, sku: skus[0] || '',
+          name: m.name || '', price: num(get(r, 'landed_price')), buybox: get(r, 'is_buybox') === 'TRUE' }));
+        allOthers.forEach(r => { const h = history[lKey(market, String(get(r, 'seller_id')).trim(), asin)]; if (h && !h.name) h.name = m.name || ''; });
+        const others = allOthers.filter(r => !ignored.has(String(get(r, 'seller_id')).trim())); // authorized sellers stay out of the email
+        if (!others.length) continue;
         const prevSellers = new Set((byDay.prev.get(asin) || []).filter(r => get(r, 'is_us') !== 'TRUE').map(r => String(get(r, 'seller_id')).trim()));
         const todaySellers = new Set(others.map(r => String(get(r, 'seller_id')).trim()));
         const hadPrev = byDay.prev.has(asin);
@@ -147,7 +173,15 @@ module.exports = async (req, res) => {
       await sleep(250);
     }
 
-    if (!asinCards.length) return res.status(200).json({ sent: false, reason: 'no other sellers on any LIVE ASIN', reportDate });
+    // Dashboard tracker (2026-12-29): real runs only, never stops the email.
+    let tracker = null;
+    if ((!testTo.length && !preview) || trackOnly) {
+      try { tracker = await updateTracker(sightings, history, reportDate); }
+      catch (e) { console.error('[alt-sellers-email] tracker update failed:', e.message); tracker = { error: e.message }; }
+    }
+    if (trackOnly) return res.status(200).json({ trackOnly: true, reportDate, tracker });
+
+    if (!asinCards.length) return res.status(200).json({ sent: false, reason: 'no other sellers on any LIVE ASIN', reportDate, tracker });
 
     // ── Versions per recipient (same routing as Listing Alerts) ────────────
     const emailOf = n => MANAGER_EMAILS[String(n || '').trim().toLowerCase()] || null;
@@ -201,7 +235,7 @@ module.exports = async (req, res) => {
       await sheetsApi(token, 'POST', `/${SF_SHEET}/values/${rng(LOG_TAB, 'A1')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: [[
         reportDate, new Date().toISOString(), asinCards.length, results.filter(r => r.ok).map(r => `${r.to.join(',')} (${r.asins})`).join('; '), results.map(r => r.id).filter(Boolean).join(', ')]] });
     }
-    return res.status(200).json({ sent: results.some(r => r.ok), test: !!testTo.length, reportDate, emails: results, unknownManagers });
+    return res.status(200).json({ sent: results.some(r => r.ok), test: !!testTo.length, reportDate, emails: results, unknownManagers, tracker });
   } catch (err) {
     console.error('[alt-sellers-email]', err.message);
     await sendCronFailureAlert('alt-sellers-email', err.message);
@@ -327,12 +361,12 @@ async function loadMaster() {
   const rows = parseCsv(await r.text());
   const head = (rows[0] || []).map(h => h.trim().toLowerCase());
   const col = (n, f) => { const i = head.indexOf(n.toLowerCase()); return i >= 0 ? i : f; };
-  const iSku = col('SKU', 1), iStatus = col('Status', 7), iMgr = col('Brand Manager', 26), iChannel = col('Channel', 6);
+  const iSku = col('SKU', 1), iStatus = col('Status', 7), iMgr = col('Brand Manager', 26), iChannel = col('Channel', 6), iName = col('Product Short Name', -1);
   const map = new Map();
   for (const r of rows.slice(1)) {
     const sku = String(r[iSku] || '').trim().toUpperCase();
     if (!sku || !/amazon/i.test(String(r[iChannel] || ''))) continue; // Amazon rows only (column G)
-    map.set(sku, { status: String(r[iStatus] || '').trim().toUpperCase(), manager: String(r[iMgr] || '').trim() });
+    map.set(sku, { status: String(r[iStatus] || '').trim().toUpperCase(), manager: String(r[iMgr] || '').trim(), name: iName >= 0 ? String(r[iName] || '').trim() : '' });
   }
   return map;
 }
