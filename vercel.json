@@ -384,6 +384,14 @@
     {
       "path": "/api/cron/creative-link-reminder",
       "schedule": "23 14 * * 1-5"
+    },
+    {
+      "path": "/api/cron/ads-change-snapshot",
+      "schedule": "41 6 * * *"
+    },
+    {
+      "path": "/api/cron/ads-change-snapshot?account=hol",
+      "schedule": "47 6 * * *"
     }
   ],
   "functions": {
@@ -444,6 +452,12 @@
       "maxDuration": 900
     },
     "api/cron/*.js": {
+      "maxDuration": 300
+    },
+    "api/cron/ads-change-snapshot.js": {
+      "maxDuration": 300
+    },
+    "api/ads-change-log-import.js": {
       "maxDuration": 300
     }
   },
