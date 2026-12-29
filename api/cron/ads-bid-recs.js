@@ -33,7 +33,7 @@ const { sendCronFailureAlert } = require('../_alerts');
 const { discoverProfileId } = require('./_ads-detail-common');
 
 const AD_API = 'https://advertising-api.amazon.com';
-const TYPE = 'application/vnd.spthemebasedbidrecommendation.v3+json';
+const TYPE = 'application/vnd.spthemebasedbidrecommendation.v5+json';
 const HEADERS = ['entity_id', 'kind', 'campaign_id', 'adgroup_id', 'expression', 'bid_low', 'bid_suggested', 'bid_high', 'updated_at'];
 const TIME_BUDGET_MS = 240000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
