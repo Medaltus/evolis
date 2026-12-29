@@ -39,7 +39,7 @@
 
 const { getAdToken } = require('../_spauth');
 const { getAccount, cronLabel } = require('../_account');
-const { ensureTab, readRows, replaceRows } = require('../config/_sheets_client');
+const { ensureTab, readRows, replaceRows, updateRange } = require('../config/_sheets_client');
 const sheets = require('../config/sheets');
 const { sendCronFailureAlert } = require('../_alerts');
 const { discoverProfileId } = require('./_ads-detail-common');
@@ -263,7 +263,11 @@ module.exports = async (req, res) => {
     const profileId = await discoverProfileId(token, account);
     const { ents, ok, errors, camp, ag, enabled } = await snapshot(token, profileId);
     const tok = await ensureTab(sheets.advertising, SNAP_TAB, SNAP_HEADERS);
-    const prev = (await readRows(sheets.advertising, SNAP_TAB).catch(() => [])) || [];
+    let prev = (await readRows(sheets.advertising, SNAP_TAB).catch(() => [])) || [];
+    // 2026-12-29: if the header row doesn't match the stored rows (e.g. after a
+    // column change), don't diff against garbled data — start over from today.
+    const valid = prev.filter(r => r.key && r.key === `${r.kind}|${r.entity_id}`);
+    if (prev.length && valid.length < prev.length * 0.9) prev = [];
     const ctx = { account: ACCOUNT_LABEL[account] || account, profileId, now, date: now.slice(0, 10), camp, ag, enabled };
     const changes = prev.length ? diff(prev, ents, ok, ctx) : [];
     const summary = changes.reduce((m, c) => { m[c.change_type] = (m[c.change_type] || 0) + 1; return m; }, {});
@@ -275,6 +279,8 @@ module.exports = async (req, res) => {
     // New snapshot: kinds that failed this run keep yesterday's rows so tomorrow still compares fairly.
     const keepPrev = prev.filter(r => !ok[r.kind]);
     const rows = [...ents, ...keepPrev];
+    // Always (re)write the header row so it matches the columns below (old wider headers are blanked).
+    await updateRange(sheets.advertising, `${SNAP_TAB}!A1:Z1`, [[...SNAP_HEADERS, ...Array(26 - SNAP_HEADERS.length).fill('')]], tok);
     await replaceRows(sheets.advertising, SNAP_TAB, SNAP_HEADERS, rows.map(r => SNAP_HEADERS.map(h => r[h] ?? '')), tok);
     if (Object.keys(errors).length) await sendCronFailureAlert(CRON, `Some ad lists failed (skipped in today's diff): ${Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join(' | ').slice(0, 900)}`).catch(() => {});
     return res.status(200).json({ ok: true, account, entities: ents.length, firstRun: !prev.length, changes: changes.length, summary, logged: logged.added, errors });

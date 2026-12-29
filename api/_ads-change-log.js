@@ -35,4 +35,14 @@ async function upsertChanges(incoming) {
   return { added, total: rows.length };
 }
 
-module.exports = { TAB, HEADERS, upsertChanges };
+// Remove every row from one source (used once on 2026-12-29 to clear rows a
+// misaligned snapshot header produced).
+async function deleteSource(source) {
+  const token = await ensureTab(sheets.advertising, TAB, HEADERS);
+  const existing = (await readRows(sheets.advertising, TAB).catch(() => [])) || [];
+  const keep = existing.filter(r => r.change_id && r.source !== source);
+  await replaceRows(sheets.advertising, TAB, HEADERS, keep.map(r => HEADERS.map(h => r[h] ?? '')), token);
+  return { removed: existing.length - keep.length, total: keep.length };
+}
+
+module.exports = { TAB, HEADERS, upsertChanges, deleteSource };

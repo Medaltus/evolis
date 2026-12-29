@@ -14,6 +14,8 @@
  *      and POSTs what changed (source "Amazon Ads snapshot").
  * Rows upsert on source + change_id, so re-importing is safe.
  *
+ * POST { deleteSource: "<source>" } removes every row from that source.
+ *
  * POST (Authorization: Bearer CRON_SECRET)
  *   { rows: [{ change_id, changed_at, account, profile_id, change_type, field,
  *              campaign_id, campaign_name, campaign_type, campaign_state,
@@ -21,13 +23,14 @@
  *              entity_id, old_value, new_value, change, changed_by, source }] }
  */
 
-const { TAB, upsertChanges } = require('./_ads-change-log');
+const { TAB, upsertChanges, deleteSource } = require('./_ads-change-log');
 
 module.exports = async (req, res) => {
   if (req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) return res.status(401).json({ error: 'Unauthorized' });
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   try {
     const b = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+    if (b.deleteSource) return res.status(200).json({ ok: true, tab: TAB, ...(await deleteSource(String(b.deleteSource))) });
     const incoming = Array.isArray(b.rows) ? b.rows : [];
     if (!incoming.length) return res.status(400).json({ error: 'rows required' });
     const out = await upsertChanges(incoming);
