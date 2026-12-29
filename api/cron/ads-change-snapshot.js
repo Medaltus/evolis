@@ -247,7 +247,8 @@ module.exports = async (req, res) => {
     const ctx = { account: ACCOUNT_LABEL[account] || account, profileId, now, date: now.slice(0, 10) };
     const changes = prev.length ? diff(prev, ents, ok, ctx) : [];
     const summary = changes.reduce((m, c) => { m[c.change_type] = (m[c.change_type] || 0) + 1; return m; }, {});
-    if (dryRun) return res.status(200).json({ dryRun: true, account, entities: ents.length, ok: Object.keys(ok), errors, firstRun: !prev.length, changes: changes.length, summary, sample: changes.slice(0, 10) });
+    const byKind = ents.reduce((m, e) => { m[e.kind] = (m[e.kind] || 0) + 1; return m; }, {});
+    if (dryRun) return res.status(200).json({ dryRun: true, account, entities: ents.length, byKind, ok: Object.keys(ok), errors, firstRun: !prev.length, changes: changes.length, summary, sample: changes.slice(0, 10) });
 
     let logged = { added: 0 };
     if (changes.length) logged = await upsertChanges(changes);
