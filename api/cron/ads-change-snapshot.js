@@ -22,6 +22,10 @@
  * campaigns only (paused campaigns hold 100k+ keywords); campaign status,
  * budget and placement changes are tracked for every campaign.
  *
+ * The PPC page's "Changes & Results" tab also reads the snapshot to list each
+ * campaign's current keywords / targets / negatives (sp_adgroup rows carry the
+ * ad group name in the target column).
+ *
  * The snapshot itself lives in the same sheet, tab "ads_snapshot" (NewDerm)
  * / "ads_snapshot_hol" (High On Love), one row per entity. The first run for
  * an account only saves the snapshot (nothing to compare with yet). An entity
@@ -122,7 +126,7 @@ async function snapshot(token, profileId) {
   });
   await run('sp_adgroup', async () => {
     const rows = await listV3(token, profileId, '/sp/adGroups/list', 'application/vnd.spAdGroup.v3+json', 'adGroups');
-    rows.forEach(g => { ag[g.adGroupId] = g.name; ents.push({ kind: 'sp_adgroup', ad_type: 'SP', campaign_id: g.campaignId, adgroup_id: g.adGroupId, entity_id: g.adGroupId, state: up(g.state), bid: g.defaultBid }); });
+    rows.forEach(g => { ag[g.adGroupId] = g.name; ents.push({ kind: 'sp_adgroup', ad_type: 'SP', campaign_id: g.campaignId, adgroup_id: g.adGroupId, entity_id: g.adGroupId, target: g.name, state: up(g.state), bid: g.defaultBid }); }); // target = ad group name (2026-12-29: read by the PPC Changes & Results targets view)
   });
   await run('sp_keyword', async () => {
     const rows = await listV3(token, profileId, '/sp/keywords/list', 'application/vnd.spKeyword.v3+json', 'keywords');
