@@ -392,6 +392,14 @@
     {
       "path": "/api/cron/ads-change-snapshot?account=hol",
       "schedule": "47 6 * * *"
+    },
+    {
+      "path": "/api/cron/ads-bid-recs",
+      "schedule": "11 7 * * *"
+    },
+    {
+      "path": "/api/cron/ads-bid-recs?account=hol",
+      "schedule": "17 7 * * *"
     }
   ],
   "functions": {
