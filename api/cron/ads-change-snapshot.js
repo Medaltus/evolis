@@ -120,7 +120,7 @@ async function snapshot(token, profileId) {
     rows.forEach(c => {
       camp[c.campaignId] = c.name;
       const pb = {}; ((c.dynamicBidding && c.dynamicBidding.placementBidding) || []).forEach(p => { pb[p.placement] = p.percentage; });
-      ents.push({ kind: 'sp_campaign', ad_type: 'SP', campaign_id: c.campaignId, entity_id: c.campaignId, state: up(c.state),
+      ents.push({ kind: 'sp_campaign', ad_type: 'SP', campaign_id: c.campaignId, entity_id: c.campaignId, state: up(c.state), match_type: up(c.targetingType), // match_type = AUTO / MANUAL targeting (2026-12-30, read by the PPC page)
         budget: c.budget && c.budget.budget, placement_top: pb.PLACEMENT_TOP ?? '', placement_rest: pb.PLACEMENT_REST_OF_SEARCH ?? '', placement_product: pb.PLACEMENT_PRODUCT_PAGE ?? '' });
     });
   });
