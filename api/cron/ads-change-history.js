@@ -134,7 +134,7 @@ module.exports = async (req, res) => {
     const until = String(req.query.until || '2026-12-30');
     const dryRun = String(req.query.dryRun || '') === 'true';
     // KEYWORD also returns product-target events; NEGATIVE_KEYWORD covers negatives
-    const F = ['CREATED', 'STATUS'];
+    const F = ['STATUS']; // Amazon's STATUS filter returns both CREATED and STATUS events
     const ev = [...await allEvents(token, profileId, 'KEYWORD', fromDate, toDate, F), ...await allEvents(token, profileId, 'PRODUCT_TARGETING', fromDate, toDate, F), ...await allEvents(token, profileId, 'NEGATIVE_KEYWORD', fromDate, toDate, F)];
     const camps = await campaignNames(token, profileId);
     const seen = new Set(), rows = [];
