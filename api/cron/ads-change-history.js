@@ -42,7 +42,7 @@ async function call(method, path, token, profileId, body, type) {
   };
   for (let attempt = 0; attempt < 6; attempt++) {
     const res = await fetch(`${AD_API}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
-    if (res.status === 429 || res.status >= 500) { await sleep((parseInt(res.headers.get('retry-after') || '', 10) || 2 ** attempt) * 1000); continue; }
+    if (res.status === 429 || res.status >= 500) { await sleep((parseInt(res.headers.get('retry-after') || '', 10) || 3 * 2 ** attempt) * 1000); continue; }
     const text = await res.text();
     if (res.status !== 200 && res.status !== 207) throw new Error(`${path} ${res.status}: ${text.slice(0, 300)}`);
     return text ? JSON.parse(text) : null;
@@ -51,17 +51,20 @@ async function call(method, path, token, profileId, body, type) {
 }
 
 // Every event of one entity type in the window (nextToken paging; Amazon allows ~7 calls / 12s)
-async function allEvents(token, profileId, type, fromDate, toDate) {
+// filters limits Amazon to the change kinds we import (no bid events), which keeps it to a few pages.
+async function allEvents(token, profileId, type, fromDate, toDate, filters) {
   const out = []; let nextToken;
   for (let page = 0; page < 200; page++) {
-    const body = { fromDate, toDate, eventTypes: { [type]: { parents: [{ useProfileIdAdvertiser: true }] } }, count: 200, sort: { key: 'DATE', direction: 'DESC' } };
+    const spec = { parents: [{ useProfileIdAdvertiser: true }] };
+    if (filters) spec.filters = filters;
+    const body = { fromDate, toDate, eventTypes: { [type]: spec }, count: 200, sort: { key: 'DATE', direction: 'DESC' } };
     if (nextToken) body.nextToken = nextToken;
     const r = await call('POST', '/history', token, profileId, body);
     const ev = (r && r.events) || [];
     out.push(...ev);
     nextToken = r && r.nextToken;
     if (!nextToken || !ev.length) break;
-    await sleep(1800);
+    await sleep(2500);
   }
   return out;
 }
@@ -123,13 +126,16 @@ module.exports = async (req, res) => {
     const toDate = Date.now() - 60000, fromDate = toDate - 89 * 86400000;
     if (req.query.probe) {
       const type = String(req.query.type || 'KEYWORD');
-      const r = await call('POST', '/history', token, profileId, { fromDate, toDate, eventTypes: { [type]: { parents: [{ useProfileIdAdvertiser: true }] } }, count: 200 });
+      const spec = { parents: [{ useProfileIdAdvertiser: true }] };
+      if (req.query.filters) spec.filters = String(req.query.filters).split(',');
+      const r = await call('POST', '/history', token, profileId, { fromDate, toDate, eventTypes: { [type]: spec }, count: 200 });
       return res.status(200).json({ ok: true, account, sample: r });
     }
     const until = String(req.query.until || '2026-12-30');
     const dryRun = String(req.query.dryRun || '') === 'true';
     // KEYWORD also returns product-target events; NEGATIVE_KEYWORD covers negatives
-    const ev = [...await allEvents(token, profileId, 'KEYWORD', fromDate, toDate), ...await allEvents(token, profileId, 'NEGATIVE_KEYWORD', fromDate, toDate)];
+    const F = ['CREATED', 'STATUS'];
+    const ev = [...await allEvents(token, profileId, 'KEYWORD', fromDate, toDate, F), ...await allEvents(token, profileId, 'PRODUCT_TARGETING', fromDate, toDate, F), ...await allEvents(token, profileId, 'NEGATIVE_KEYWORD', fromDate, toDate, F)];
     const camps = await campaignNames(token, profileId);
     const seen = new Set(), rows = [];
     const raw = {};
