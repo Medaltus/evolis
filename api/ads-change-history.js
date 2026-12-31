@@ -49,8 +49,20 @@ module.exports = async (req, res) => {
     const type = String(req.query.type || 'KEYWORD');
     const body = { fromDate: now - days * 86400000, toDate: now, eventTypes: { [type]: { parents: [{ useProfileIdAdvertiser: true }] } }, count: 200, sort: { key: 'DATE', direction: 'DESC' } };
     if (req.query.noparents) body.eventTypes[type] = {};
-    const r = await history(token, profileId, body);
-    return res.status(200).json({ ok: true, account, profileId, body, sample: r });
+    if (req.query.probe) { const r = await history(token, profileId, body); return res.status(200).json({ ok: true, account, profileId, body, sample: r }); }
+    // summary: page through everything for this type, count change types, one example each
+    const counts = {}, examples = {}; let n = 0, offset = 0, keys = null, total = null;
+    const t0 = Date.now();
+    for (;;) {
+      const r = await history(token, profileId, { ...body, pageOffset: offset });
+      keys = keys || Object.keys(r || {}); total = r && r.totalRecords;
+      const ev = (r && r.events) || [];
+      for (const e of ev) { const k = e.entityType + '|' + e.changeType; counts[k] = (counts[k] || 0) + 1; if (!examples[k]) examples[k] = e; }
+      n += ev.length; offset += ev.length;
+      if (ev.length < body.count || offset >= 10000 || Date.now() - t0 > 25000) break;
+      await sleep(1800);
+    }
+    return res.status(200).json({ ok: true, account, n, total, keys, counts, examples });
   } catch (err) {
     console.error('[ads-change-history]', err);
     return res.status(500).json({ error: err.message });
